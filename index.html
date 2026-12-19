@@ -1,0 +1,2384 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>精臣 B3S 油單標籤自動生成系統 (60×40 mm)</title>
+    <style>
+        /* ==========================================
+           全域變數與基礎重設（100% 純 CSS，免外部 CDN）
+           ========================================== */
+        :root {
+            --bg-page: #f1f5f9;
+            --bg-card: #ffffff;
+            --bg-header: #0f172a;
+            --bg-subtle: #f8fafc;
+            --text-main: #0f172a;
+            --text-muted: #475569;
+            --text-light: #94a3b8;
+            --border-light: #e2e8f0;
+            --border-mid: #cbd5e1;
+            --primary: #2563eb;
+            --primary-hover: #1d4ed8;
+            --accent: #f59e0b;
+            --accent-hover: #d97706;
+            --success: #16a34a;
+            --success-bg: #f0fdf4;
+            --success-border: #bbf7d0;
+            --danger: #dc2626;
+            --danger-bg: #fef2f2;
+            --danger-border: #fecaca;
+            --radius-md: 10px;
+            --radius-lg: 14px;
+            --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08);
+            --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.12);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        html, body {
+            width: 100%;
+            max-width: 100%;
+            overflow-x: hidden;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft JhengHei", "PingFang HK", "Noto Sans TC", sans-serif;
+            background-color: var(--bg-page);
+            color: var(--text-main);
+            line-height: 1.5;
+            -webkit-font-smoothing: antialiased;
+            padding-bottom: 48px;
+        }
+
+        /* 鎖定所有 SVG 圖示尺寸，防止溢出 */
+        svg {
+            display: inline-block;
+            vertical-align: middle;
+            flex-shrink: 0;
+        }
+
+        .icon-sm { width: 16px; height: 16px; }
+        .icon-md { width: 20px; height: 20px; }
+        .icon-lg { width: 24px; height: 24px; }
+
+        /* ==========================================
+           頂部標頭與 API Key 設定欄
+           ========================================== */
+        .app-header {
+            background-color: var(--bg-header);
+            color: #ffffff;
+            width: 100%;
+            padding: 16px 20px;
+            box-shadow: var(--shadow-md);
+            position: sticky;
+            top: 0;
+            z-index: 40;
+        }
+
+        .header-inner {
+            max-width: 1280px;
+            margin: 0 auto;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+
+        .header-brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 0;
+        }
+
+        .brand-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #f59e0b, #ea580c);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #ffffff;
+            flex-shrink: 0;
+        }
+
+        .header-title {
+            font-size: 1.15rem;
+            font-weight: 700;
+            letter-spacing: -0.01em;
+            color: #ffffff;
+            line-height: 1.3;
+        }
+
+        .header-subtitle {
+            font-size: 0.78rem;
+            color: var(--text-light);
+            margin-top: 2px;
+        }
+
+        .header-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .api-key-bar {
+            max-width: 1280px;
+            margin: 12px auto 0;
+            padding-top: 12px;
+            border-top: 1px solid rgba(255, 255, 255, 0.12);
+            display: none;
+        }
+
+        .api-key-bar.open {
+            display: block;
+        }
+
+        .api-key-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .api-key-label {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: #fbbf24;
+            white-space: nowrap;
+        }
+
+        .api-key-input {
+            flex: 1;
+            min-width: 200px;
+            background: #1e293b;
+            border: 1px solid #334155;
+            color: #ffffff;
+            padding: 8px 12px;
+            border-radius: 8px;
+            font-size: 0.85rem;
+            outline: none;
+        }
+
+        .api-key-input:focus {
+            border-color: #f59e0b;
+        }
+
+        .api-key-hint {
+            font-size: 0.75rem;
+            color: #94a3b8;
+            margin-top: 6px;
+        }
+
+        @media (max-width: 640px) {
+            .app-header {
+                position: static;
+                padding: 14px 14px;
+            }
+            .header-title {
+                font-size: 1rem;
+            }
+            .header-subtitle {
+                font-size: 0.72rem;
+            }
+            .header-actions {
+                width: 100%;
+                display: grid;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 6px;
+            }
+            .header-actions .btn-sm {
+                padding: 7px 4px;
+                font-size: 0.75rem;
+                white-space: nowrap;
+            }
+        }
+
+        /* ==========================================
+           按鈕系統
+           ========================================== */
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 9px 14px;
+            border-radius: 8px;
+            font-size: 0.88rem;
+            font-weight: 600;
+            border: 1px solid transparent;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            text-decoration: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .btn:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+
+        .btn-sm {
+            padding: 6px 11px;
+            font-size: 0.8rem;
+            border-radius: 7px;
+        }
+
+        .btn-primary {
+            background-color: var(--primary);
+            color: #ffffff;
+        }
+        .btn-primary:hover:not(:disabled) {
+            background-color: var(--primary-hover);
+        }
+
+        .btn-accent {
+            background-color: var(--accent);
+            color: #0f172a;
+        }
+        .btn-accent:hover:not(:disabled) {
+            background-color: var(--accent-hover);
+            color: #ffffff;
+        }
+
+        .btn-dark-ghost {
+            background-color: #1e293b;
+            color: #e2e8f0;
+            border-color: #334155;
+        }
+        .btn-dark-ghost:hover:not(:disabled) {
+            background-color: #334155;
+            color: #ffffff;
+        }
+
+        .btn-outline {
+            background-color: #ffffff;
+            color: var(--text-main);
+            border-color: var(--border-mid);
+        }
+        .btn-outline:hover:not(:disabled) {
+            background-color: var(--bg-subtle);
+            border-color: #94a3b8;
+        }
+
+        .btn-success {
+            background-color: var(--success);
+            color: #ffffff;
+        }
+        .btn-success:hover:not(:disabled) {
+            background-color: #15803d;
+        }
+
+        .btn-danger-outline {
+            background-color: #ffffff;
+            color: var(--danger);
+            border-color: var(--danger-border);
+        }
+        .btn-danger-outline:hover:not(:disabled) {
+            background-color: var(--danger-bg);
+        }
+
+        .btn-full {
+            width: 100%;
+        }
+
+        /* ==========================================
+           主版面網格（桌面左右並排，手機上下單欄）
+           ========================================== */
+        .main-container {
+            width: 100%;
+            max-width: 1280px;
+            margin: 20px auto 0;
+            padding: 0 16px;
+            display: grid;
+            grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+            gap: 20px;
+            align-items: start;
+        }
+
+        @media (max-width: 960px) {
+            .main-container {
+                grid-template-columns: minmax(0, 1fr);
+                margin-top: 14px;
+                padding: 0 12px;
+                gap: 14px;
+            }
+        }
+
+        .col-stack {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            min-width: 0;
+            width: 100%;
+        }
+
+        /* ==========================================
+           卡片與步驟標題
+           ========================================== */
+        .card {
+            background-color: var(--bg-card);
+            border-radius: var(--radius-lg);
+            border: 1px solid var(--border-light);
+            box-shadow: var(--shadow-sm);
+            padding: 20px;
+            min-width: 0;
+            width: 100%;
+        }
+
+        @media (max-width: 640px) {
+            .card {
+                padding: 15px 14px;
+            }
+        }
+
+        .card-header {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px 10px;
+            margin-bottom: 16px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid var(--border-light);
+        }
+
+        .step-title {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+
+        .step-badge {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            background-color: var(--bg-header);
+            color: #ffffff;
+            font-size: 0.78rem;
+            font-weight: 700;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .card-note {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+        }
+
+        /* ==========================================
+           步驟一：圖片上傳 / 影相區
+           ========================================== */
+        .upload-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 14px;
+            margin-bottom: 14px;
+        }
+
+        @media (max-width: 640px) {
+            .upload-grid {
+                grid-template-columns: minmax(0, 1fr);
+            }
+        }
+
+        .upload-box {
+            border: 2px dashed var(--border-mid);
+            border-radius: var(--radius-md);
+            background-color: var(--bg-subtle);
+            padding: 16px 12px;
+            text-align: center;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            position: relative;
+            transition: border-color 0.2s, background-color 0.2s;
+        }
+
+        .upload-box.has-image {
+            border-style: solid;
+            border-color: var(--primary);
+            background-color: #eff6ff;
+        }
+
+        .upload-icon-wrap {
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
+            background-color: #e2e8f0;
+            color: #475569;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .upload-title {
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+
+        .upload-desc {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+        }
+
+        .upload-btn-row {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 8px;
+            margin-top: 4px;
+            width: 100%;
+        }
+
+        .preview-thumb-wrap {
+            width: 100%;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .upload-box.has-image .preview-thumb-wrap {
+            display: flex;
+        }
+
+        .upload-box.has-image .upload-placeholder {
+            display: none;
+        }
+
+        .preview-thumb {
+            max-width: 100%;
+            max-height: 150px;
+            border-radius: 8px;
+            border: 1px solid var(--border-mid);
+            object-fit: contain;
+            background: #ffffff;
+        }
+
+        .hidden-input {
+            display: none;
+        }
+
+        /* ==========================================
+           步驟二：三方自動對數與表單編輯
+           ========================================== */
+        .reconcile-banner {
+            border-radius: var(--radius-md);
+            padding: 12px 14px;
+            margin-bottom: 16px;
+            font-size: 0.85rem;
+            border: 1px solid transparent;
+        }
+
+        .reconcile-banner.ok {
+            background-color: var(--success-bg);
+            border-color: var(--success-border);
+            color: #166534;
+        }
+
+        .reconcile-banner.error {
+            background-color: var(--danger-bg);
+            border-color: var(--danger-border);
+            color: #991b1b;
+        }
+
+        .reconcile-title {
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 4px;
+        }
+
+        .reconcile-details {
+            font-size: 0.8rem;
+            line-height: 1.6;
+        }
+
+        .form-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+        }
+
+        @media (max-width: 520px) {
+            .form-grid {
+                grid-template-columns: minmax(0, 1fr);
+            }
+        }
+
+        .form-group {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            min-width: 0;
+        }
+
+        .form-group.full-span {
+            grid-column: 1 / -1;
+        }
+
+        .form-label {
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--text-muted);
+        }
+
+        .form-input, .form-select {
+            width: 100%;
+            padding: 8px 10px;
+            border: 1px solid var(--border-mid);
+            border-radius: 8px;
+            font-size: 0.9rem;
+            color: var(--text-main);
+            background-color: #ffffff;
+            outline: none;
+            transition: border-color 0.15s;
+        }
+
+        .form-input:focus, .form-select:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+        }
+
+        .driver-inputs {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            gap: 10px;
+        }
+
+        @media (max-width: 480px) {
+            .driver-inputs {
+                grid-template-columns: minmax(0, 1fr);
+            }
+        }
+
+        .driver-preview-tag {
+            display: inline-block;
+            margin-top: 4px;
+            font-size: 0.78rem;
+            color: var(--primary);
+            font-weight: 600;
+        }
+
+        /* 機具明細表格 */
+        .section-divider {
+            margin: 18px 0 12px;
+            padding-top: 14px;
+            border-top: 1px solid var(--border-light);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+
+        .section-subtitle {
+            font-size: 0.92rem;
+            font-weight: 700;
+            color: var(--text-main);
+        }
+
+        .table-wrap {
+            width: 100%;
+            overflow-x: auto;
+            border: 1px solid var(--border-light);
+            border-radius: var(--radius-md);
+        }
+
+        .equip-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.85rem;
+        }
+
+        .equip-table th {
+            background-color: var(--bg-subtle);
+            color: var(--text-muted);
+            font-weight: 600;
+            text-align: left;
+            padding: 8px 10px;
+            border-bottom: 1px solid var(--border-light);
+            white-space: nowrap;
+        }
+
+        .equip-table td {
+            padding: 6px 8px;
+            border-bottom: 1px solid var(--border-light);
+            vertical-align: middle;
+        }
+
+        .equip-table tr:last-child td {
+            border-bottom: none;
+        }
+
+        .equip-index {
+            font-weight: 700;
+            color: var(--text-muted);
+            text-align: center;
+            width: 36px;
+        }
+
+        .equip-input {
+            width: 100%;
+            min-width: 70px;
+            padding: 6px 8px;
+            border: 1px solid var(--border-mid);
+            border-radius: 6px;
+            font-size: 0.88rem;
+        }
+
+        .equip-input:focus {
+            outline: none;
+            border-color: var(--primary);
+        }
+
+        /* ==========================================
+           步驟三：精臣 B3S 直連打印控制面板
+           ========================================== */
+        .printer-panel {
+            background: linear-gradient(180deg, #f8fafc 0%, #eff6ff 100%);
+            border: 1px solid #bfdbfe;
+            border-radius: var(--radius-md);
+            padding: 14px;
+            margin-bottom: 16px;
+        }
+
+        .printer-status-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 700;
+            background-color: #e2e8f0;
+            color: #475569;
+        }
+
+        .status-pill.connected {
+            background-color: #dcfce7;
+            color: #166534;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: #94a3b8;
+        }
+
+        .status-pill.connected .status-dot {
+            background-color: #16a34a;
+        }
+
+        .connect-btn-row {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+
+        .copies-quick-bar {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            gap: 8px;
+            background-color: #ffffff;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            padding: 8px 10px;
+            margin-bottom: 10px;
+        }
+
+        @media (max-width: 480px) {
+            .copies-quick-bar {
+                grid-template-columns: minmax(0, 1fr);
+            }
+        }
+
+        .copy-quick-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--text-main);
+        }
+
+        .stepper {
+            display: inline-flex;
+            align-items: center;
+            border: 1px solid var(--border-mid);
+            border-radius: 6px;
+            overflow: hidden;
+            background: #ffffff;
+        }
+
+        .stepper-btn {
+            width: 26px;
+            height: 26px;
+            border: none;
+            background: #f1f5f9;
+            color: var(--text-main);
+            font-weight: 700;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .stepper-btn:hover {
+            background: #e2e8f0;
+        }
+
+        .stepper-val {
+            min-width: 34px;
+            text-align: center;
+            font-size: 0.82rem;
+            font-weight: 700;
+            padding: 0 4px;
+        }
+
+        .printer-settings-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+
+        .printer-settings-grid .form-label {
+            font-size: 0.72rem;
+        }
+
+        .printer-settings-grid .form-select {
+            padding: 6px 8px;
+            font-size: 0.8rem;
+        }
+
+        .print-progress-wrap {
+            display: none;
+            margin-top: 10px;
+        }
+
+        .print-progress-wrap.active {
+            display: block;
+        }
+
+        .progress-track {
+            width: 100%;
+            height: 8px;
+            background: #dbeafe;
+            border-radius: 999px;
+            overflow: hidden;
+        }
+
+        .progress-bar {
+            height: 100%;
+            width: 0%;
+            background: var(--primary);
+            transition: width 0.15s ease;
+        }
+
+        .progress-text {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            margin-top: 4px;
+            display: flex;
+            justify-content: space-between;
+        }
+
+        .printer-log {
+            margin-top: 8px;
+            padding: 6px 8px;
+            background: #0f172a;
+            color: #cbd5e1;
+            border-radius: 6px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.72rem;
+            max-height: 76px;
+            overflow-y: auto;
+            display: none;
+        }
+
+        .printer-log.has-logs {
+            display: block;
+        }
+
+        /* ==========================================
+           貼紙預覽卡片（60×40 mm 比例）
+           ========================================== */
+        .labels-list {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .label-card {
+            border: 1px solid var(--border-mid);
+            border-radius: var(--radius-md);
+            background-color: var(--bg-subtle);
+            overflow: hidden;
+        }
+
+        .label-card-top {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 10px 12px;
+            background-color: #ffffff;
+            border-bottom: 1px solid var(--border-light);
+        }
+
+        .label-card-title {
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: var(--text-main);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .label-tag {
+            font-size: 0.7rem;
+            font-weight: 700;
+            padding: 2px 7px;
+            border-radius: 999px;
+            background: #e0f2fe;
+            color: #0369a1;
+        }
+
+        .label-canvas-stage {
+            padding: 14px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: repeating-conic-gradient(#e2e8f0 0% 25%, #f8fafc 0% 50%) 50% / 16px 16px;
+        }
+
+        .label-canvas-frame {
+            width: 100%;
+            max-width: 420px;
+            aspect-ratio: 60 / 40;
+            background: #ffffff;
+            border-radius: 8px;
+            box-shadow: 0 4px 14px rgba(15, 23, 42, 0.16);
+            border: 1px solid #cbd5e1;
+            overflow: hidden;
+            display: flex;
+        }
+
+        .label-canvas-frame canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            image-rendering: crisp-edges;
+        }
+
+        .label-card-footer {
+            padding: 10px 12px;
+            background: #ffffff;
+            border-top: 1px solid var(--border-light);
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .label-card-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            flex: 1;
+            justify-content: flex-end;
+        }
+
+        /* ==========================================
+           Toast 通知系統（取代 alert）
+           ========================================== */
+        .toast-container {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            z-index: 999;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-width: 340px;
+        }
+
+        @media (max-width: 640px) {
+            .toast-container {
+                left: 14px;
+                right: 14px;
+                bottom: 14px;
+                max-width: none;
+            }
+        }
+
+        .toast {
+            background-color: #0f172a;
+            color: #ffffff;
+            padding: 11px 14px;
+            border-radius: 10px;
+            font-size: 0.85rem;
+            box-shadow: var(--shadow-md);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            animation: slideUp 0.2s ease;
+        }
+
+        .toast.success { background-color: #15803d; }
+        .toast.error { background-color: #b91c1c; }
+        .toast.warning { background-color: #b45309; }
+
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- ==========================================
+         頂部標頭
+         ========================================== -->
+    <header class="app-header">
+        <div class="header-inner">
+            <div class="header-brand">
+                <div class="brand-icon" aria-hidden="true">
+                    <svg class="icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="6 9 6 2 18 2 18 9"></polyline>
+                        <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+                        <rect x="6" y="14" width="12" height="8"></rect>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="header-title">精臣 B3S 油單標籤自動生成系統 (60×40 mm)</h1>
+                    <p class="header-subtitle">支援即場影相/上傳 · 自動三方對數 · 藍牙/USB 直印及高清黑白貼紙</p>
+                </div>
+            </div>
+            <div class="header-actions">
+                <button type="button" class="btn btn-sm btn-accent" id="btnLoadSample">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    載入範例數據
+                </button>
+                <button type="button" class="btn btn-sm btn-dark-ghost" id="btnToggleApiKey">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                    API Key
+                </button>
+                <button type="button" class="btn btn-sm btn-dark-ghost" id="btnClearAll">
+                    <svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+                    清空重設
+                </button>
+            </div>
+        </div>
+
+        <!-- 展開式 API Key 設定欄 -->
+        <div class="api-key-bar" id="apiKeyBar">
+            <div class="api-key-row">
+                <span class="api-key-label">🔑 Gemini API Key：</span>
+                <input type="password" id="inputApiKey" class="api-key-input" placeholder="貼上你的 Gemini API Key（只會儲存在本機瀏覽器）">
+                <button type="button" class="btn btn-sm btn-accent" id="btnSaveApiKey">儲存設定</button>
+            </div>
+            <p class="api-key-hint">部署上 Netlify / Vercel 獨立使用時，請於 Google AI Studio 取得免費 API Key 並貼上儲存。</p>
+        </div>
+    </header>
+
+    <!-- ==========================================
+         主工作區
+         ========================================== -->
+    <main class="main-container">
+        <!-- 左欄：上傳識別 + 核對修改 -->
+        <div class="col-stack">
+            <!-- 步驟 1：圖片上傳與 AI 識別 -->
+            <section class="card">
+                <div class="card-header">
+                    <h2 class="step-title">
+                        <span class="step-badge">1</span>
+                        上傳 / 即場影相及 AI 智能識別
+                    </h2>
+                    <span class="card-note">支援上傳 1 張或同時 2 張</span>
+                </div>
+
+                <div class="upload-grid">
+                    <!-- 圖一：油單 -->
+                    <div class="upload-box" id="boxImg1">
+                        <div class="upload-placeholder">
+                            <div class="upload-icon-wrap" style="margin: 0 auto 6px;">
+                                <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                            </div>
+                            <div class="upload-title">圖一：油單 / 交貨單 (Order Details)</div>
+                            <div class="upload-desc">自動提取客號、油錶讀數、日期及車牌</div>
+                        </div>
+                        <div class="preview-thumb-wrap">
+                            <img id="thumbImg1" class="preview-thumb" alt="圖一預覽">
+                            <button type="button" class="btn btn-sm btn-danger-outline" id="btnRemoveImg1">移除圖一</button>
+                        </div>
+                        <div class="upload-btn-row">
+                            <label class="btn btn-sm btn-accent">
+                                📷 即場影相
+                                <input type="file" accept="image/*" capture="environment" class="hidden-input" id="camImg1">
+                            </label>
+                            <label class="btn btn-sm btn-outline">
+                                📁 上傳圖片
+                                <input type="file" accept="image/*" class="hidden-input" id="fileImg1">
+                            </label>
+                        </div>
+                    </div>
+
+                    <!-- 圖二：機具明細 -->
+                    <div class="upload-box" id="boxImg2">
+                        <div class="upload-placeholder">
+                            <div class="upload-icon-wrap" style="margin: 0 auto 6px;">
+                                <svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+                            </div>
+                            <div class="upload-title">圖二：機具入油明細表</div>
+                            <div class="upload-desc">自動提取機具編號及第 4 欄單機油量</div>
+                        </div>
+                        <div class="preview-thumb-wrap">
+                            <img id="thumbImg2" class="preview-thumb" alt="圖二預覽">
+                            <button type="button" class="btn btn-sm btn-danger-outline" id="btnRemoveImg2">移除圖二</button>
+                        </div>
+                        <div class="upload-btn-row">
+                            <label class="btn btn-sm btn-accent">
+                                📷 即場影相
+                                <input type="file" accept="image/*" capture="environment" class="hidden-input" id="camImg2">
+                            </label>
+                            <label class="btn btn-sm btn-outline">
+                                📁 上傳圖片
+                                <input type="file" accept="image/*" class="hidden-input" id="fileImg2">
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <button type="button" class="btn btn-primary btn-full" id="btnAnalyzeAI">
+                    ✨ AI 智能識別圖片數據
+                </button>
+            </section>
+
+            <!-- 步驟 2：數據核對、修改及三方自動對數 -->
+            <section class="card">
+                <div class="card-header">
+                    <h2 class="step-title">
+                        <span class="step-badge">2</span>
+                        數據核對、修改及三方自動對數
+                    </h2>
+                    <span class="card-note">修改任何數字會即時更新右側貼紙</span>
+                </div>
+
+                <!-- 三方自動對數狀態 -->
+                <div class="reconcile-banner ok" id="reconcileBanner">
+                    <div class="reconcile-title" id="reconcileTitle">✅ 三方對數完全吻合</div>
+                    <div class="reconcile-details" id="reconcileDetails">正在計算...</div>
+                </div>
+
+                <!-- 總單資料輸入 -->
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label class="form-label" for="inpSoldTo">Sold to（自動去開頭 00）</label>
+                        <input type="text" id="inpSoldTo" class="form-input" placeholder="例如 13059909">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="inpShipTo">Ship to（自動去開頭 00）</label>
+                        <input type="text" id="inpShipTo" class="form-input" placeholder="例如 13243736">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="inpBefore">Before Delivery (TOTALIZER START)</label>
+                        <input type="number" id="inpBefore" class="form-input" placeholder="例如 7804504">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="inpAfter">After delivery (TOTALIZER END)</label>
+                        <input type="number" id="inpAfter" class="form-input" placeholder="例如 7806085">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="inpQty">Delivery Qty (GROSS VOLUME)</label>
+                        <input type="number" id="inpQty" class="form-input" placeholder="例如 1581">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="inpDate">Delivery Date (YYYY.MM.DD HH:MM)</label>
+                        <input type="text" id="inpDate" class="form-input" placeholder="例如 2026.12.19 06:40">
+                    </div>
+                    <div class="form-group full-span">
+                        <label class="form-label">Delivery Driver（列印前可隨時改車號）</label>
+                        <div class="driver-inputs">
+                            <input type="text" id="inpCarPrefix" class="form-input" placeholder="車號前綴，如 Car128">
+                            <input type="text" id="inpPlate" class="form-input" placeholder="車牌號碼，如 YX9533">
+                        </div>
+                        <span class="driver-preview-tag" id="driverPreviewTag">貼紙輸出：Car128-YX9533</span>
+                    </div>
+                </div>
+
+                <!-- 機具明細表格 -->
+                <div class="section-divider">
+                    <div>
+                        <div class="section-subtitle">機具明細表（No. of equipment: <span id="equipCountDisplay">0</span>）</div>
+                        <div class="card-note">出圖自動加上星號 * 及固定時間 --:--:--（超過 8 行自動分頁）</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline" id="btnAddEquip">＋ 新增機具</button>
+                </div>
+
+                <div class="table-wrap">
+                    <table class="equip-table">
+                        <thead>
+                            <tr>
+                                <th style="text-align:center;">序號</th>
+                                <th>機具編號</th>
+                                <th>單機油量 (L)</th>
+                                <th style="text-align:center; width:56px;">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="equipTableBody">
+                            <!-- 動態生成 -->
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+
+        <!-- 右欄：精臣 B3S 直印控制 + 60×40 mm 貼紙預覽 -->
+        <div class="col-stack">
+            <section class="card">
+                <div class="card-header">
+                    <h2 class="step-title">
+                        <span class="step-badge">3</span>
+                        精臣 B3S 直連列印與貼紙預覽
+                    </h2>
+                    <span class="card-note">60×40 mm 純黑白高清</span>
+                </div>
+
+                <!-- 精臣 B3S 直連控制面板 -->
+                <div class="printer-panel">
+                    <div class="printer-status-row">
+                        <span class="status-pill" id="printerStatusPill">
+                            <span class="status-dot"></span>
+                            <span id="printerStatusText">未連接精臣 B3S</span>
+                        </span>
+                        <button type="button" class="btn btn-sm btn-outline" id="btnDisconnect" style="display:none;">斷開連接</button>
+                    </div>
+
+                    <div class="connect-btn-row">
+                        <button type="button" class="btn btn-sm btn-primary" id="btnConnectBT">🔵 藍牙連接 B3S</button>
+                        <button type="button" class="btn btn-sm btn-outline" id="btnConnectUSB">🔌 USB 連接 B3S</button>
+                    </div>
+
+                    <!-- 預設份數快捷欄：圖一預設 2 份、圖二預設 3 份 -->
+                    <div class="copies-quick-bar">
+                        <div class="copy-quick-item">
+                            <span>📄 總單預設</span>
+                            <div class="stepper">
+                                <button type="button" class="stepper-btn" id="btnSummaryCopyMinus">−</button>
+                                <span class="stepper-val" id="valSummaryCopies">2 份</span>
+                                <button type="button" class="stepper-btn" id="btnSummaryCopyPlus">＋</button>
+                            </div>
+                        </div>
+                        <div class="copy-quick-item">
+                            <span>📋 明細預設</span>
+                            <div class="stepper">
+                                <button type="button" class="stepper-btn" id="btnDetailCopyMinus">−</button>
+                                <span class="stepper-val" id="valDetailCopies">3 份</span>
+                                <button type="button" class="stepper-btn" id="btnDetailCopyPlus">＋</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 打印參數微調 -->
+                    <div class="printer-settings-grid">
+                        <div class="form-group">
+                            <label class="form-label" for="selDensity">列印濃度</label>
+                            <select id="selDensity" class="form-select">
+                                <option value="1">1（最淡）</option>
+                                <option value="2">2（較淡）</option>
+                                <option value="3" selected>3（標準）</option>
+                                <option value="4">4（較濃）</option>
+                                <option value="5">5（最濃）</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="selLabelType">紙張類型</label>
+                            <select id="selLabelType" class="form-select">
+                                <option value="1" selected>間隙紙（標準貼紙）</option>
+                                <option value="2">黑標紙</option>
+                                <option value="3">連續紙</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="selRotation">打印方向</label>
+                            <select id="selRotation" class="form-select">
+                                <option value="0" selected>0° 橫向（預設）</option>
+                                <option value="90">90° 旋轉（直出）</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="selProtocol">通訊協議</label>
+                            <select id="selProtocol" class="form-select">
+                                <option value="v1" selected>標準 B3S (V1)</option>
+                                <option value="v3">新版 B3S/B1 (V3)</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="grid-column: 1 / -1;">
+                            <label class="form-label" for="selFont">貼紙字體樣式</label>
+                            <select id="selFont" class="form-select">
+                                <option value="serif" selected>襯線體 Times New Roman（還原圖三）</option>
+                                <option value="sans">黑體 / 無襯線（更粗更清晰）</option>
+                                <option value="mono">等寬字體 Monospace（整齊對齊）</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- 主列印與下載按鈕 -->
+                    <div style="display:flex; flex-direction:column; gap:8px;">
+                        <button type="button" class="btn btn-success btn-full" id="btnPrintAll">
+                            🖨️ 一鍵直印全部（共 5 張：總單×2、明細×3）
+                        </button>
+                        <button type="button" class="btn btn-outline btn-full" id="btnDownloadAll">
+                            ⬇ 全部下載高清 PNG（備用 / 精臣 App 匯入）
+                        </button>
+                    </div>
+
+                    <!-- 列印進度條與狀態日誌 -->
+                    <div class="print-progress-wrap" id="printProgressWrap">
+                        <div class="progress-track">
+                            <div class="progress-bar" id="printProgressBar"></div>
+                        </div>
+                        <div class="progress-text">
+                            <span id="printProgressLabel">準備列印...</span>
+                            <span id="printProgressPct">0%</span>
+                        </div>
+                    </div>
+                    <div class="printer-log" id="printerLog"></div>
+                </div>
+
+                <!-- 貼紙即時預覽清單 -->
+                <div class="labels-list" id="labelsList">
+                    <!-- 動態渲染貼紙卡片 -->
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <!-- Toast 訊息容器 -->
+    <div class="toast-container" id="toastContainer"></div>
+
+    <script>
+        /* =====================================================================
+           1. 狀態管理與常數
+           ===================================================================== */
+        const LABEL_CANVAS_W = 960; // 60mm 高清下載解析度 (16 px/mm)
+        const LABEL_CANVAS_H = 640; // 40mm 高清下載解析度 (16 px/mm)
+        const MAX_EQUIP_PER_LABEL = 8; // 每張 60×40 mm 明細貼紙最多顯示 8 行
+
+        const appState = {
+            img1Base64: null,
+            img1Mime: null,
+            img2Base64: null,
+            img2Mime: null,
+            summaryDefaultCopies: 2, // 圖一預設一式兩份
+            detailDefaultCopies: 3,  // 圖二預設一式三份
+            data: {
+                soldTo: '',
+                shipTo: '',
+                beforeDelivery: '',
+                afterDelivery: '',
+                deliveryQty: '',
+                deliveryDate: '',
+                carPrefix: localStorage.getItem('b3s_car_prefix') || 'Car128',
+                plateNumber: '',
+                equipment: []
+            },
+            renderedLabels: [] // [{ id, type, title, filename, canvas, copies }]
+        };
+
+        /* =====================================================================
+           2. 工具函式（Toast、去開頭 00、日誌）
+           ===================================================================== */
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transition = 'opacity 0.25s';
+                setTimeout(() => toast.remove(), 260);
+            }, 3200);
+        }
+
+        function stripLeadingDoubleZero(str) {
+            if (!str) return '';
+            return String(str).trim().replace(/^00+/, '');
+        }
+
+        function addPrinterLog(msg) {
+            const logEl = document.getElementById('printerLog');
+            logEl.classList.add('has-logs');
+            const time = new Date().toTimeString().slice(0, 8);
+            const line = document.createElement('div');
+            line.textContent = `[${time}] ${msg}`;
+            logEl.appendChild(line);
+            logEl.scrollTop = logEl.scrollHeight;
+        }
+
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+        }
+
+        /* =====================================================================
+           3. 圖片上傳處理
+           ===================================================================== */
+        function handleImageFile(file, slot) {
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const dataUrl = e.target.result;
+                const [header, base64] = dataUrl.split(',');
+                const mimeMatch = header.match(/data:(.*?);/);
+                const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+
+                if (slot === 1) {
+                    appState.img1Base64 = base64;
+                    appState.img1Mime = mime;
+                    document.getElementById('thumbImg1').src = dataUrl;
+                    document.getElementById('boxImg1').classList.add('has-image');
+                } else {
+                    appState.img2Base64 = base64;
+                    appState.img2Mime = mime;
+                    document.getElementById('thumbImg2').src = dataUrl;
+                    document.getElementById('boxImg2').classList.add('has-image');
+                }
+                showToast(`已載入圖${slot === 1 ? '一（油單）' : '二（機具明細）'}`, 'success');
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function removeImage(slot) {
+            if (slot === 1) {
+                appState.img1Base64 = null;
+                appState.img1Mime = null;
+                document.getElementById('thumbImg1').src = '';
+                document.getElementById('boxImg1').classList.remove('has-image');
+                document.getElementById('camImg1').value = '';
+                document.getElementById('fileImg1').value = '';
+            } else {
+                appState.img2Base64 = null;
+                appState.img2Mime = null;
+                document.getElementById('thumbImg2').src = '';
+                document.getElementById('boxImg2').classList.remove('has-image');
+                document.getElementById('camImg2').value = '';
+                document.getElementById('fileImg2').value = '';
+            }
+        }
+
+        /* =====================================================================
+           4. Gemini 視覺 AI 智能識別
+           ===================================================================== */
+        async function analyzeImagesWithAI() {
+            if (!appState.img1Base64 && !appState.img2Base64) {
+                showToast('請先上傳或拍攝圖一（油單）或圖二（機具明細）', 'warning');
+                return;
+            }
+
+            const savedKey = localStorage.getItem('gemini_api_key') || '';
+            const apiKey = savedKey.trim();
+            if (!apiKey) {
+                document.getElementById('apiKeyBar').classList.add('open');
+                document.getElementById('inputApiKey').focus();
+                showToast('請先於上方輸入並儲存你的 Gemini API Key', 'warning');
+                return;
+            }
+
+            const btn = document.getElementById('btnAnalyzeAI');
+            const origText = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = '⏳ AI 正在分析圖片數據，請稍候...';
+
+            try {
+                const parts = [
+                    {
+                        text: `你是一個專業的香港地盤油單數據提取助手。請仔細閱讀我提供的圖片（可能包含圖一：Shell油單 Order Details，及/或圖二：機具入油明細表格），並嚴格只回傳純 JSON 物件（不要包含任何 markdown 標記或額外文字）。
+
+提取規則如下：
+1. soldTo: 從圖一 "Customer account (sold to)" 提取數字，自動去掉開頭的 "00"（例如 "0013059909" -> "13059909"）。
+2. shipTo: 從圖一 "Customer address (ship to)" 提取數字，自動去掉開頭的 "00"（例如 "0013243736" -> "13243736"）。
+3. beforeDelivery: 從圖一右側 "TOTALIZER START" 提取純數字（例如 "7804504"）。
+4. afterDelivery: 從圖一右側 "TOTALIZER END" 提取純數字（例如 "7806085"）。
+5. deliveryQty: 從圖一右側 "GROSS VOLUME FINISH" 提取純數字（例如 "1581"）。
+6. deliveryDate: 從圖一右側 "START" 日期時間轉換成 "YYYY.MM.DD HH:MM" 格式（去掉秒數，例如 "19-DEC-2026 06:40:12" -> "2026.12.19 06:40"）。
+7. plateNumber: 從圖一右側 "METER ID" 提取車牌號碼並去掉中間空格（例如 "YX 9533" -> "YX9533"）。
+8. equipment: 從圖二表格提取每一行機具資料成陣列 [{"id": "01-038", "qty": 347}]。注意：id 是第 2 欄的機具編號（不要加星號），qty 必須是第 4 欄的「單機油量」（不是第 3 欄的累計油量）。
+
+如果某張圖片沒有提供，對應欄位回傳空字串 "" 或空陣列 []。
+回傳格式範例：
+{"soldTo":"13059909","shipTo":"13243736","beforeDelivery":"7804504","afterDelivery":"7806085","deliveryQty":"1581","deliveryDate":"2026.12.19 06:40","plateNumber":"YX9533","equipment":[{"id":"01-038","qty":347}]}`
+                    }
+                ];
+
+                if (appState.img1Base64) {
+                    parts.push({ text: '以下是圖一（油單 / Order Details）：' });
+                    parts.push({ inline_data: { mime_type: appState.img1Mime, data: appState.img1Base64 } });
+                }
+                if (appState.img2Base64) {
+                    parts.push({ text: '以下是圖二（機具入油明細表）：' });
+                    parts.push({ inline_data: { mime_type: appState.img2Mime, data: appState.img2Base64 } });
+                }
+
+                const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+                const response = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts }],
+                        generationConfig: {
+                            temperature: 0.1,
+                            responseMimeType: 'application/json'
+                        }
+                    })
+                });
+
+                if (!response.ok) {
+                    const errJson = await response.json().catch(() => ({}));
+                    throw new Error(errJson.error?.message || `HTTP ${response.status}`);
+                }
+
+                const result = await response.json();
+                const rawText = result.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                const cleanJsonStr = rawText.replace(/```json|```/g, '').trim();
+                const parsed = JSON.parse(cleanJsonStr);
+
+                // 只覆蓋有提取到的欄位，保留未上傳圖片的現有數據
+                if (parsed.soldTo) appState.data.soldTo = stripLeadingDoubleZero(parsed.soldTo);
+                if (parsed.shipTo) appState.data.shipTo = stripLeadingDoubleZero(parsed.shipTo);
+                if (parsed.beforeDelivery) appState.data.beforeDelivery = String(parsed.beforeDelivery).replace(/\D/g, '');
+                if (parsed.afterDelivery) appState.data.afterDelivery = String(parsed.afterDelivery).replace(/\D/g, '');
+                if (parsed.deliveryQty) appState.data.deliveryQty = String(parsed.deliveryQty).replace(/\D/g, '');
+                if (parsed.deliveryDate) appState.data.deliveryDate = String(parsed.deliveryDate).trim();
+                if (parsed.plateNumber) appState.data.plateNumber = String(parsed.plateNumber).replace(/\s+/g, '').toUpperCase();
+
+                if (Array.isArray(parsed.equipment) && parsed.equipment.length > 0) {
+                    appState.data.equipment = parsed.equipment.map(item => ({
+                        id: String(item.id || '').replace(/^\*/, '').trim(),
+                        qty: Number(item.qty) || 0
+                    }));
+                }
+
+                syncStateToUI();
+                showToast('AI 智能識別完成！請核對三方對數結果', 'success');
+            } catch (err) {
+                console.error('AI 識別錯誤:', err);
+                showToast(`識別失敗：${err.message}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = origText;
+            }
+        }
+
+        /* =====================================================================
+           5. 數據同步、三方自動對數與明細表格
+           ===================================================================== */
+        function syncStateToUI() {
+            const d = appState.data;
+            document.getElementById('inpSoldTo').value = d.soldTo;
+            document.getElementById('inpShipTo').value = d.shipTo;
+            document.getElementById('inpBefore').value = d.beforeDelivery;
+            document.getElementById('inpAfter').value = d.afterDelivery;
+            document.getElementById('inpQty').value = d.deliveryQty;
+            document.getElementById('inpDate').value = d.deliveryDate;
+            document.getElementById('inpCarPrefix').value = d.carPrefix;
+            document.getElementById('inpPlate').value = d.plateNumber;
+
+            renderEquipmentTable();
+            updateDriverPreview();
+            updateReconciliation();
+            renderLabels();
+        }
+
+        function updateDriverPreview() {
+            const prefix = appState.data.carPrefix.trim();
+            const plate = appState.data.plateNumber.trim();
+            const combined = prefix && plate ? `${prefix}-${plate}` : (prefix || plate || '—');
+            document.getElementById('driverPreviewTag').textContent = `貼紙輸出：${combined}`;
+        }
+
+        function renderEquipmentTable() {
+            const tbody = document.getElementById('equipTableBody');
+            tbody.innerHTML = '';
+            document.getElementById('equipCountDisplay').textContent = appState.data.equipment.length;
+
+            if (appState.data.equipment.length === 0) {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td colspan="4" style="text-align:center; color:#94a3b8; padding:14px;">尚未有機具明細，請上傳圖二或按「＋ 新增機具」</td>`;
+                tbody.appendChild(tr);
+                return;
+            }
+
+            appState.data.equipment.forEach((item, idx) => {
+                const tr = document.createElement('tr');
+
+                const tdIdx = document.createElement('td');
+                tdIdx.className = 'equip-index';
+                tdIdx.textContent = idx + 1;
+
+                const tdId = document.createElement('td');
+                const inpId = document.createElement('input');
+                inpId.type = 'text';
+                inpId.className = 'equip-input';
+                inpId.value = item.id;
+                inpId.placeholder = '如 01-038';
+                inpId.addEventListener('input', (e) => {
+                    appState.data.equipment[idx].id = e.target.value.replace(/^\*/, '').trim();
+                    renderLabels();
+                });
+                tdId.appendChild(inpId);
+
+                const tdQty = document.createElement('td');
+                const inpQty = document.createElement('input');
+                inpQty.type = 'number';
+                inpQty.className = 'equip-input';
+                inpQty.value = item.qty;
+                inpQty.placeholder = '油量';
+                inpQty.addEventListener('input', (e) => {
+                    appState.data.equipment[idx].qty = Number(e.target.value) || 0;
+                    updateReconciliation();
+                    renderLabels();
+                });
+                tdQty.appendChild(inpQty);
+
+                const tdAct = document.createElement('td');
+                tdAct.style.textAlign = 'center';
+                const btnDel = document.createElement('button');
+                btnDel.type = 'button';
+                btnDel.className = 'btn btn-sm btn-danger-outline';
+                btnDel.textContent = '✕';
+                btnDel.style.padding = '4px 8px';
+                btnDel.addEventListener('click', () => {
+                    appState.data.equipment.splice(idx, 1);
+                    renderEquipmentTable();
+                    updateReconciliation();
+                    renderLabels();
+                });
+                tdAct.appendChild(btnDel);
+
+                tr.append(tdIdx, tdId, tdQty, tdAct);
+                tbody.appendChild(tr);
+            });
+        }
+
+        function updateReconciliation() {
+            const before = Number(appState.data.beforeDelivery) || 0;
+            const after = Number(appState.data.afterDelivery) || 0;
+            const qty = Number(appState.data.deliveryQty) || 0;
+            const meterDiff = after - before;
+            const equipSum = appState.data.equipment.reduce((acc, item) => acc + (Number(item.qty) || 0), 0);
+
+            const meterOk = qty > 0 && meterDiff === qty;
+            const equipOk = qty > 0 && equipSum === qty;
+            const allOk = meterOk && equipOk;
+
+            const banner = document.getElementById('reconcileBanner');
+            const title = document.getElementById('reconcileTitle');
+            const details = document.getElementById('reconcileDetails');
+
+            banner.className = `reconcile-banner ${allOk ? 'ok' : 'error'}`;
+            title.textContent = allOk ? '✅ 三方對數完全吻合' : '⚠️ 對數未吻合，請檢查數值';
+
+            const line1 = meterOk
+                ? `• 油錶差額：${meterDiff} L ＝ Delivery Qty (${qty} L) ✓`
+                : `• 油錶差額：${meterDiff} L ≠ Delivery Qty (${qty} L)（相差 ${meterDiff - qty} L）✗`;
+
+            const line2 = equipOk
+                ? `• 機具總和：${equipSum} L ＝ Delivery Qty (${qty} L) ✓`
+                : `• 機具總和：${equipSum} L ≠ Delivery Qty (${qty} L)（相差 ${equipSum - qty} L）✗`;
+
+            details.innerHTML = `${line1}<br>${line2}`;
+        }
+
+        /* =====================================================================
+           6. 60×40 mm 高清純黑白貼紙排版引擎（Canvas）
+           ===================================================================== */
+        function getFontFamily() {
+            const mode = document.getElementById('selFont').value;
+            if (mode === 'sans') return 'Arial, "Microsoft JhengHei", "PingFang HK", sans-serif';
+            if (mode === 'mono') return '"Courier New", Consolas, monospace';
+            return '"Times New Roman", Georgia, serif';
+        }
+
+        function createBlankLabelCanvas() {
+            const canvas = document.createElement('canvas');
+            canvas.width = LABEL_CANVAS_W;
+            canvas.height = LABEL_CANVAS_H;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#000000';
+            ctx.textBaseline = 'top';
+            return { canvas, ctx };
+        }
+
+        function drawSummaryLabel() {
+            const { canvas, ctx } = createBlankLabelCanvas();
+            const d = appState.data;
+            const prefix = d.carPrefix.trim();
+            const plate = d.plateNumber.trim();
+            const driverStr = prefix && plate ? `${prefix}-${plate}` : (prefix || plate || '');
+
+            const lines = [
+                `Sold to: ${d.soldTo}`,
+                `Ship to: ${d.shipTo}`,
+                `Before Delivery: ${d.beforeDelivery}`,
+                `After delivery: ${d.afterDelivery}`,
+                `Delivery Qty: ${d.deliveryQty}`,
+                `Delivery Date: ${d.deliveryDate}`,
+                `Delivery Driver: ${driverStr}`,
+                `No. of equipment: ${d.equipment.length}`
+            ];
+
+            const fontFamily = getFontFamily();
+            const fontSize = 44;
+            const lineHeight = 64;
+            const startX = 64;
+            const startY = 66;
+
+            ctx.font = `500 ${fontSize}px ${fontFamily}`;
+            lines.forEach((line, i) => {
+                ctx.fillText(line, startX, startY + i * lineHeight, LABEL_CANVAS_W - startX * 2);
+            });
+
+            return canvas;
+        }
+
+        function drawEquipmentPageLabel(itemsSlice, startIndex) {
+            const { canvas, ctx } = createBlankLabelCanvas();
+            const fontFamily = getFontFamily();
+            const fontSize = 46;
+            const lineHeight = 68;
+            const startY = 64;
+
+            ctx.font = `500 ${fontSize}px ${fontFamily}`;
+
+            const col1X = 68;   // 序號
+            const col2X = 165;  // *機具編號
+            const col3X = 485;  // 單機油量
+            const col4X = 665;  // --:--:--
+
+            itemsSlice.forEach((item, i) => {
+                const y = startY + i * lineHeight;
+                const seq = String(startIndex + i + 1);
+                const idText = item.id ? `*${item.id}` : '*';
+                const qtyText = String(item.qty ?? '');
+
+                ctx.fillText(seq, col1X, y);
+                ctx.fillText(idText, col2X, y);
+                ctx.fillText(qtyText, col3X, y);
+                ctx.fillText('--:--:--', col4X, y);
+            });
+
+            return canvas;
+        }
+
+        function updateTotalPrintButtonText() {
+            let total = 0;
+            let summaryCount = 0;
+            let detailCount = 0;
+
+            appState.renderedLabels.forEach(lbl => {
+                total += lbl.copies;
+                if (lbl.type === 'summary') summaryCount += lbl.copies;
+                else detailCount += lbl.copies;
+            });
+
+            const btn = document.getElementById('btnPrintAll');
+            btn.textContent = `🖨️ 一鍵直印全部（共 ${total} 張：總單×${summaryCount}、明細×${detailCount}）`;
+        }
+
+        function renderLabels() {
+            // 保留用戶手動改過的單張份數（若貼紙數量未變）
+            const prevCopiesMap = {};
+            appState.renderedLabels.forEach(l => { prevCopiesMap[l.id] = l.copies; });
+
+            const newLabels = [];
+            const dateTag = (appState.data.deliveryDate || 'label').replace(/[^\d]/g, '').slice(0, 8) || 'B3S';
+
+            // 1. 總單貼紙（預設 2 份）
+            const summaryCanvas = drawSummaryLabel();
+            newLabels.push({
+                id: 'summary-1',
+                type: 'summary',
+                title: '貼紙 1：總單資料 (Order Summary)',
+                tag: '圖一輸出',
+                filename: `${dateTag}_01_總單.png`,
+                canvas: summaryCanvas,
+                copies: prevCopiesMap['summary-1'] ?? appState.summaryDefaultCopies
+            });
+
+            // 2. 機具明細貼紙（每 8 行自動分頁，預設 3 份）
+            const equips = appState.data.equipment;
+            const totalPages = Math.max(1, Math.ceil(equips.length / MAX_EQUIP_PER_LABEL));
+
+            for (let p = 0; p < totalPages; p++) {
+                const startIdx = p * MAX_EQUIP_PER_LABEL;
+                const slice = equips.slice(startIdx, startIdx + MAX_EQUIP_PER_LABEL);
+                const detailCanvas = drawEquipmentPageLabel(slice, startIdx);
+                const idKey = `detail-${p + 1}`;
+                const pageSuffix = totalPages > 1 ? ` (第 ${p + 1}/${totalPages} 頁)` : '';
+
+                newLabels.push({
+                    id: idKey,
+                    type: 'detail',
+                    title: `貼紙 ${p + 2}：機具明細${pageSuffix}`,
+                    tag: '圖二輸出',
+                    filename: `${dateTag}_0${p + 2}_機具明細${totalPages > 1 ? '_P' + (p + 1) : ''}.png`,
+                    canvas: detailCanvas,
+                    copies: prevCopiesMap[idKey] ?? appState.detailDefaultCopies
+                });
+            }
+
+            appState.renderedLabels = newLabels;
+            const listEl = document.getElementById('labelsList');
+            listEl.innerHTML = '';
+
+            newLabels.forEach((lbl, index) => {
+                const card = document.createElement('div');
+                card.className = 'label-card';
+
+                // 卡片頂部
+                const top = document.createElement('div');
+                top.className = 'label-card-top';
+                top.innerHTML = `
+                    <div class="label-card-title">
+                        <span>${lbl.title}</span>
+                        <span class="label-tag">${lbl.tag}</span>
+                    </div>
+                `;
+
+                // 畫布顯示區
+                const stage = document.createElement('div');
+                stage.className = 'label-canvas-stage';
+                const frame = document.createElement('div');
+                frame.className = 'label-canvas-frame';
+                frame.appendChild(lbl.canvas);
+                stage.appendChild(frame);
+
+                // 卡片底部（份數微調 + 直印 + 下載）
+                const footer = document.createElement('div');
+                footer.className = 'label-card-footer';
+
+                const stepper = document.createElement('div');
+                stepper.className = 'stepper';
+                const btnMinus = document.createElement('button');
+                btnMinus.type = 'button';
+                btnMinus.className = 'stepper-btn';
+                btnMinus.textContent = '−';
+
+                const valSpan = document.createElement('span');
+                valSpan.className = 'stepper-val';
+                valSpan.textContent = `${lbl.copies} 份`;
+
+                const btnPlus = document.createElement('button');
+                btnPlus.type = 'button';
+                btnPlus.className = 'stepper-btn';
+                btnPlus.textContent = '＋';
+
+                stepper.append(btnMinus, valSpan, btnPlus);
+
+                const actions = document.createElement('div');
+                actions.className = 'label-card-actions';
+
+                const btnPrintOne = document.createElement('button');
+                btnPrintOne.type = 'button';
+                btnPrintOne.className = 'btn btn-sm btn-primary';
+                btnPrintOne.textContent = `🖨️ 直印此張 (×${lbl.copies})`;
+
+                const btnDlOne = document.createElement('button');
+                btnDlOne.type = 'button';
+                btnDlOne.className = 'btn btn-sm btn-outline';
+                btnDlOne.textContent = '⬇ 下載 PNG';
+
+                btnMinus.addEventListener('click', () => {
+                    if (lbl.copies > 1) {
+                        lbl.copies--;
+                        valSpan.textContent = `${lbl.copies} 份`;
+                        btnPrintOne.textContent = `🖨️ 直印此張 (×${lbl.copies})`;
+                        updateTotalPrintButtonText();
+                    }
+                });
+
+                btnPlus.addEventListener('click', () => {
+                    if (lbl.copies < 20) {
+                        lbl.copies++;
+                        valSpan.textContent = `${lbl.copies} 份`;
+                        btnPrintOne.textContent = `🖨️ 直印此張 (×${lbl.copies})`;
+                        updateTotalPrintButtonText();
+                    }
+                });
+
+                btnPrintOne.addEventListener('click', () => printSingleLabelWithCopies(index));
+                btnDlOne.addEventListener('click', () => downloadCanvasAsPng(lbl.canvas, lbl.filename));
+
+                actions.append(btnPrintOne, btnDlOne);
+                footer.append(stepper, actions);
+
+                card.append(top, stage, footer);
+                listEl.appendChild(card);
+            });
+
+            updateTotalPrintButtonText();
+        }
+
+        function downloadCanvasAsPng(canvas, filename) {
+            const link = document.createElement('a');
+            link.download = filename;
+            link.href = canvas.toDataURL('image/png');
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+        }
+
+        /* =====================================================================
+           7. 精臣 B3S 藍牙 (Web Bluetooth) 及 USB (Web Serial) 直連驅動引擎
+           ===================================================================== */
+        const niimbotDriver = {
+            mode: null, // 'bt' | 'usb'
+            btDevice: null,
+            btChar: null,
+            serialPort: null,
+            serialWriter: null,
+            isPrinting: false,
+
+            isConnected() {
+                return (this.mode === 'bt' && this.btChar) || (this.mode === 'usb' && this.serialWriter);
+            },
+
+            buildPacket(type, dataBytes = []) {
+                const len = dataBytes.length;
+                let checksum = type ^ len;
+                for (let i = 0; i < len; i++) {
+                    checksum ^= dataBytes[i];
+                }
+                const packet = new Uint8Array(6 + len);
+                packet[0] = 0x55;
+                packet[1] = 0x55;
+                packet[2] = type;
+                packet[3] = len;
+                for (let i = 0; i < len; i++) {
+                    packet[4 + i] = dataBytes[i];
+                }
+                packet[4 + len] = checksum & 0xFF;
+                packet[5 + len] = 0xAA;
+                packet[6 + len] = 0xAA;
+                // 修正封包尾長度：總長度 7 + len
+                const full = new Uint8Array(7 + len);
+                full[0] = 0x55;
+                full[1] = 0x55;
+                full[2] = type;
+                full[3] = len;
+                for (let i = 0; i < len; i++) full[4 + i] = dataBytes[i];
+                full[4 + len] = checksum & 0xFF;
+                full[5 + len] = 0xAA;
+                full[6 + len] = 0xAA;
+                return full;
+            },
+
+            async writeBytes(bytes) {
+                if (this.mode === 'bt' && this.btChar) {
+                    const chunkSize = 180;
+                    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+                        const chunk = bytes.slice(offset, offset + chunkSize);
+                        if (this.btChar.properties.writeWithoutResponse) {
+                            await this.btChar.writeValueWithoutResponse(chunk);
+                        } else {
+                            await this.btChar.writeValue(chunk);
+                        }
+                    }
+                } else if (this.mode === 'usb' && this.serialWriter) {
+                    await this.serialWriter.write(bytes);
+                } else {
+                    throw new Error('打印機未連接');
+                }
+            },
+
+            async sendCmd(type, dataBytes = [], delayMs = 35) {
+                const pkt = this.buildPacket(type, dataBytes);
+                await this.writeBytes(pkt);
+                if (delayMs > 0) await sleep(delayMs);
+            },
+
+            async connectBluetooth() {
+                if (!navigator.bluetooth) {
+                    showToast('此瀏覽器不支援網頁藍牙（Android 請用 Chrome，iPhone 請用 Bluefy）', 'error');
+                    return;
+                }
+                try {
+                    addPrinterLog('搜尋藍牙精臣 B3S...');
+                    const serviceUUID = 'e7810a71-73ae-499d-8c15-faa9aef0c3f2';
+                    const charUUID = 'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f';
+
+                    const device = await navigator.bluetooth.requestDevice({
+                        acceptAllDevices: true,
+                        optionalServices: [serviceUUID]
+                    });
+
+                    device.addEventListener('gattserverdisconnected', () => {
+                        this.disconnect(true);
+                    });
+
+                    const server = await device.gatt.connect();
+                    const service = await server.getPrimaryService(serviceUUID);
+                    const char = await service.getCharacteristic(charUUID);
+
+                    this.mode = 'bt';
+                    this.btDevice = device;
+                    this.btChar = char;
+
+                    updatePrinterStatusUI(true, `藍牙已連接：${device.name || 'NIIMBOT B3S'}`);
+                    addPrinterLog(`藍牙連接成功：${device.name || 'B3S'}`);
+                    showToast('已成功藍牙連接精臣 B3S！', 'success');
+                } catch (err) {
+                    if (err.name !== 'NotFoundError') {
+                        addPrinterLog(`藍牙連接失敗：${err.message}`);
+                        showToast(`藍牙連接失敗：${err.message}`, 'error');
+                    }
+                }
+            },
+
+            async connectUSB() {
+                if (!navigator.serial) {
+                    showToast('此瀏覽器不支援 USB 直連（請用電腦版 Chrome / Edge）', 'error');
+                    return;
+                }
+                try {
+                    addPrinterLog('請求選擇 USB 序列埠...');
+                    const port = await navigator.serial.requestPort();
+                    await port.open({ baudRate: 115200 });
+                    const writer = port.writable.getWriter();
+
+                    this.mode = 'usb';
+                    this.serialPort = port;
+                    this.serialWriter = writer;
+
+                    updatePrinterStatusUI(true, 'USB 已連接：NIIMBOT B3S');
+                    addPrinterLog('USB 序列埠連接成功 (115200 bps)');
+                    showToast('已成功 USB 連接精臣 B3S！', 'success');
+                } catch (err) {
+                    if (err.name !== 'NotFoundError') {
+                        addPrinterLog(`USB 連接失敗：${err.message}`);
+                        showToast(`USB 連接失敗：${err.message}`, 'error');
+                    }
+                }
+            },
+
+            async disconnect(silent = false) {
+                try {
+                    if (this.btDevice && this.btDevice.gatt.connected) {
+                        this.btDevice.gatt.disconnect();
+                    }
+                    if (this.serialWriter) {
+                        this.serialWriter.releaseLock();
+                    }
+                    if (this.serialPort) {
+                        await this.serialPort.close();
+                    }
+                } catch (_) {}
+                this.mode = null;
+                this.btDevice = null;
+                this.btChar = null;
+                this.serialPort = null;
+                this.serialWriter = null;
+                updatePrinterStatusUI(false, '未連接精臣 B3S');
+                if (!silent) {
+                    addPrinterLog('已斷開打印機連接');
+                    showToast('已斷開連接', 'info');
+                }
+            },
+
+            /**
+             * 將 960×640 高清畫布轉換為 B3S 203 DPI 1-bit 黑白點陣行數據
+             * 60mm ≈ 480px, 40mm ≈ 320px
+             */
+            encodeCanvasToRows(sourceCanvas, rotationDeg) {
+                const targetW = rotationDeg === 90 ? 320 : 480;
+                const targetH = rotationDeg === 90 ? 480 : 320;
+
+                const temp = document.createElement('canvas');
+                temp.width = targetW;
+                temp.height = targetH;
+                const ctx = temp.getContext('2d');
+                ctx.fillStyle = '#FFFFFF';
+                ctx.fillRect(0, 0, targetW, targetH);
+
+                if (rotationDeg === 90) {
+                    ctx.translate(targetW / 2, targetH / 2);
+                    ctx.rotate(Math.PI / 2);
+                    ctx.drawImage(sourceCanvas, -targetH / 2, -targetW / 2, targetH, targetW);
+                } else {
+                    ctx.drawImage(sourceCanvas, 0, 0, targetW, targetH);
+                }
+
+                const imgData = ctx.getImageData(0, 0, targetW, targetH).data;
+                const bytesPerRow = Math.ceil(targetW / 8);
+                const rows = [];
+
+                for (let y = 0; y < targetH; y++) {
+                    const rowBytes = new Uint8Array(bytesPerRow);
+                    let blackCount = 0;
+                    for (let x = 0; x < targetW; x++) {
+                        const idx = (y * targetW + x) * 4;
+                        const gray = imgData[idx] * 0.299 + imgData[idx + 1] * 0.587 + imgData[idx + 2] * 0.114;
+                        if (gray < 165) {
+                            rowBytes[x >> 3] |= (0x80 >> (x & 7));
+                            blackCount++;
+                        }
+                    }
+                    rows.push({ y, rowBytes, blackCount });
+                }
+
+                return { width: targetW, height: targetH, rows };
+            },
+
+            async printCanvasOnce(sourceCanvas, onProgress) {
+                const density = Number(document.getElementById('selDensity').value) || 3;
+                const labelType = Number(document.getElementById('selLabelType').value) || 1;
+                const rotation = Number(document.getElementById('selRotation').value) || 0;
+                const protocol = document.getElementById('selProtocol').value;
+
+                const { width, height, rows } = this.encodeCanvasToRows(sourceCanvas, rotation);
+
+                // 1. 設定濃度與紙張類型
+                await this.sendCmd(0x21, [density], 40);
+                await this.sendCmd(0x23, [labelType], 40);
+
+                // 2. 開始列印任務
+                if (protocol === 'v3') {
+                    await this.sendCmd(0x01, [0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00], 80);
+                } else {
+                    await this.sendCmd(0x01, [0x01], 80);
+                }
+
+                // 3. 開始頁面與尺寸設定
+                await this.sendCmd(0x03, [0x01], 50);
+
+                const hHi = (height >> 8) & 0xFF;
+                const hLo = height & 0xFF;
+                const wHi = (width >> 8) & 0xFF;
+                const wLo = width & 0xFF;
+
+                if (protocol === 'v3') {
+                    await this.sendCmd(0x13, [hHi, hLo, wHi, wLo, 0x00, 0x01], 50);
+                } else {
+                    await this.sendCmd(0x13, [hHi, hLo, wHi, wLo], 50);
+                    await this.sendCmd(0x15, [0x00, 0x01], 40);
+                }
+
+                // 4. 逐行傳送點陣數據
+                for (let i = 0; i < rows.length; i++) {
+                    const { y, rowBytes, blackCount } = rows[i];
+                    const yHi = (y >> 8) & 0xFF;
+                    const yLo = y & 0xFF;
+
+                    if (blackCount === 0) {
+                        // 空白行指令 (0x84) 加快傳輸速度
+                        await this.sendCmd(0x84, [yHi, yLo, 0x01], 3);
+                    } else {
+                        const payload = new Uint8Array(6 + rowBytes.length);
+                        payload[0] = yHi;
+                        payload[1] = yLo;
+                        payload[2] = 0;
+                        payload[3] = 0;
+                        payload[4] = 0;
+                        payload[5] = 1; // repeat count
+                        payload.set(rowBytes, 6);
+                        await this.sendCmd(0x85, payload, this.mode === 'bt' ? 6 : 2);
+                    }
+
+                    if (i % 16 === 0 || i === rows.length - 1) {
+                        onProgress(Math.round(((i + 1) / rows.length) * 100));
+                    }
+                }
+
+                // 5. 結束頁面與任務
+                await this.sendCmd(0xE3, [0x01], 180);
+                await this.sendCmd(0xF3, [0x01], 300);
+            }
+        };
+
+        function updatePrinterStatusUI(connected, text) {
+            const pill = document.getElementById('printerStatusPill');
+            const label = document.getElementById('printerStatusText');
+            const btnDis = document.getElementById('btnDisconnect');
+            pill.className = `status-pill ${connected ? 'connected' : ''}`;
+            label.textContent = text;
+            btnDis.style.display = connected ? 'inline-flex' : 'none';
+        }
+
+        function setProgressUI(active, labelText = '', pct = 0) {
+            const wrap = document.getElementById('printProgressWrap');
+            wrap.className = `print-progress-wrap ${active ? 'active' : ''}`;
+            document.getElementById('printProgressLabel').textContent = labelText;
+            document.getElementById('printProgressPct').textContent = `${pct}%`;
+            document.getElementById('printProgressBar').style.width = `${pct}%`;
+        }
+
+        async function executePrintQueue(queue) {
+            if (!niimbotDriver.isConnected()) {
+                showToast('請先連接精臣 B3S（藍牙或 USB）再列印', 'warning');
+                return;
+            }
+            if (niimbotDriver.isPrinting) {
+                showToast('正在列印中，請稍候...', 'warning');
+                return;
+            }
+
+            niimbotDriver.isPrinting = true;
+            const totalJobs = queue.length;
+            addPrinterLog(`開始列印隊列，共 ${totalJobs} 張貼紙`);
+
+            try {
+                for (let i = 0; i < totalJobs; i++) {
+                    const job = queue[i];
+                    const jobTitle = `正在列印第 ${i + 1}/${totalJobs} 張：${job.title}`;
+                    addPrinterLog(jobTitle);
+                    setProgressUI(true, jobTitle, 0);
+
+                    await niimbotDriver.printCanvasOnce(job.canvas, (pct) => {
+                        setProgressUI(true, jobTitle, pct);
+                    });
+
+                    // 每張之間稍作緩衝，避免連續出紙丟包
+                    if (i < totalJobs - 1) {
+                        setProgressUI(true, `等待出紙緩衝 (${i + 1}/${totalJobs})...`, 100);
+                        await sleep(900);
+                    }
+                }
+                setProgressUI(true, `✅ 全部 ${totalJobs} 張列印完成！`, 100);
+                addPrinterLog(`完成列印共 ${totalJobs} 張`);
+                showToast(`已成功列印全部 ${totalJobs} 張貼紙！`, 'success');
+                setTimeout(() => setProgressUI(false), 3000);
+            } catch (err) {
+                console.error('列印錯誤:', err);
+                addPrinterLog(`列印中斷：${err.message}`);
+                showToast(`列印失敗：${err.message}`, 'error');
+                setProgressUI(false);
+            } finally {
+                niimbotDriver.isPrinting = false;
+            }
+        }
+
+        function printSingleLabelWithCopies(labelIndex) {
+            const lbl = appState.renderedLabels[labelIndex];
+            if (!lbl) return;
+            const queue = [];
+            for (let c = 0; c < lbl.copies; c++) {
+                queue.push({ title: `${lbl.title} (${c + 1}/${lbl.copies})`, canvas: lbl.canvas });
+            }
+            executePrintQueue(queue);
+        }
+
+        function printAllLabels() {
+            const queue = [];
+            appState.renderedLabels.forEach(lbl => {
+                for (let c = 0; c < lbl.copies; c++) {
+                    queue.push({ title: `${lbl.title} (${c + 1}/${lbl.copies})`, canvas: lbl.canvas });
+                }
+            });
+            if (queue.length === 0) return;
+            executePrintQueue(queue);
+        }
+
+        /* =====================================================================
+           8. 範例數據與重設
+           ===================================================================== */
+        function loadSampleData() {
+            appState.data = {
+                soldTo: '13059909',
+                shipTo: '13243736',
+                beforeDelivery: '7804504',
+                afterDelivery: '7806085',
+                deliveryQty: '1581',
+                deliveryDate: '2026.12.19 06:40',
+                carPrefix: localStorage.getItem('b3s_car_prefix') || 'Car128',
+                plateNumber: 'YX9533',
+                equipment: [
+                    { id: '01-038', qty: 347 },
+                    { id: '01-037', qty: 397 },
+                    { id: '01-027', qty: 264 },
+                    { id: '01-032', qty: 294 },
+                    { id: '01-034', qty: 279 }
+                ]
+            };
+            syncStateToUI();
+        }
+
+        function clearAllData() {
+            removeImage(1);
+            removeImage(2);
+            appState.data = {
+                soldTo: '',
+                shipTo: '',
+                beforeDelivery: '',
+                afterDelivery: '',
+                deliveryQty: '',
+                deliveryDate: '',
+                carPrefix: localStorage.getItem('b3s_car_prefix') || 'Car128',
+                plateNumber: '',
+                equipment: []
+            };
+            syncStateToUI();
+            showToast('已清空所有資料與圖片', 'info');
+        }
+
+        /* =====================================================================
+           9. 事件綁定與初始化
+           ===================================================================== */
+        function bindEvents() {
+            // 頂部按鈕
+            document.getElementById('btnLoadSample').addEventListener('click', () => {
+                loadSampleData();
+                showToast('已載入範例油單數據', 'success');
+            });
+
+            document.getElementById('btnClearAll').addEventListener('click', clearAllData);
+
+            document.getElementById('btnToggleApiKey').addEventListener('click', () => {
+                const bar = document.getElementById('apiKeyBar');
+                bar.classList.toggle('open');
+                if (bar.classList.contains('open')) {
+                    document.getElementById('inputApiKey').value = localStorage.getItem('gemini_api_key') || '';
+                }
+            });
+
+            document.getElementById('btnSaveApiKey').addEventListener('click', () => {
+                const val = document.getElementById('inputApiKey').value.trim();
+                localStorage.setItem('gemini_api_key', val);
+                document.getElementById('apiKeyBar').classList.remove('open');
+                showToast(val ? 'API Key 已儲存至本機瀏覽器' : '已清除本機 API Key', 'success');
+            });
+
+            // 圖片上傳與影相
+            document.getElementById('camImg1').addEventListener('change', (e) => handleImageFile(e.target.files[0], 1));
+            document.getElementById('fileImg1').addEventListener('change', (e) => handleImageFile(e.target.files[0], 1));
+            document.getElementById('camImg2').addEventListener('change', (e) => handleImageFile(e.target.files[0], 2));
+            document.getElementById('fileImg2').addEventListener('change', (e) => handleImageFile(e.target.files[0], 2));
+            document.getElementById('btnRemoveImg1').addEventListener('click', () => removeImage(1));
+            document.getElementById('btnRemoveImg2').addEventListener('click', () => removeImage(2));
+            document.getElementById('btnAnalyzeAI').addEventListener('click', analyzeImagesWithAI);
+
+            // 表單即時同步
+            const bindInput = (id, field, transform) => {
+                document.getElementById(id).addEventListener('input', (e) => {
+                    let v = e.target.value;
+                    if (transform) v = transform(v);
+                    appState.data[field] = v;
+                    if (field === 'carPrefix') {
+                        localStorage.setItem('b3s_car_prefix', v);
+                        updateDriverPreview();
+                    }
+                    if (field === 'plateNumber') updateDriverPreview();
+                    updateReconciliation();
+                    renderLabels();
+                });
+            };
+
+            bindInput('inpSoldTo', 'soldTo', stripLeadingDoubleZero);
+            bindInput('inpShipTo', 'shipTo', stripLeadingDoubleZero);
+            bindInput('inpBefore', 'beforeDelivery');
+            bindInput('inpAfter', 'afterDelivery');
+            bindInput('inpQty', 'deliveryQty');
+            bindInput('inpDate', 'deliveryDate');
+            bindInput('inpCarPrefix', 'carPrefix');
+            bindInput('inpPlate', 'plateNumber', (v) => v.replace(/\s+/g, '').toUpperCase());
+
+            document.getElementById('btnAddEquip').addEventListener('click', () => {
+                appState.data.equipment.push({ id: '', qty: 0 });
+                renderEquipmentTable();
+                updateReconciliation();
+                renderLabels();
+            });
+
+            // 預設份數快捷調整
+            document.getElementById('btnSummaryCopyMinus').addEventListener('click', () => {
+                if (appState.summaryDefaultCopies > 1) {
+                    appState.summaryDefaultCopies--;
+                    document.getElementById('valSummaryCopies').textContent = `${appState.summaryDefaultCopies} 份`;
+                    appState.renderedLabels.forEach(l => { if (l.type === 'summary') l.copies = appState.summaryDefaultCopies; });
+                    renderLabels();
+                }
+            });
+            document.getElementById('btnSummaryCopyPlus').addEventListener('click', () => {
+                if (appState.summaryDefaultCopies < 20) {
+                    appState.summaryDefaultCopies++;
+                    document.getElementById('valSummaryCopies').textContent = `${appState.summaryDefaultCopies} 份`;
+                    appState.renderedLabels.forEach(l => { if (l.type === 'summary') l.copies = appState.summaryDefaultCopies; });
+                    renderLabels();
+                }
+            });
+            document.getElementById('btnDetailCopyMinus').addEventListener('click', () => {
+                if (appState.detailDefaultCopies > 1) {
+                    appState.detailDefaultCopies--;
+                    document.getElementById('valDetailCopies').textContent = `${appState.detailDefaultCopies} 份`;
+                    appState.renderedLabels.forEach(l => { if (l.type === 'detail') l.copies = appState.detailDefaultCopies; });
+                    renderLabels();
+                }
+            });
+            document.getElementById('btnDetailCopyPlus').addEventListener('click', () => {
+                if (appState.detailDefaultCopies < 20) {
+                    appState.detailDefaultCopies++;
+                    document.getElementById('valDetailCopies').textContent = `${appState.detailDefaultCopies} 份`;
+                    appState.renderedLabels.forEach(l => { if (l.type === 'detail') l.copies = appState.detailDefaultCopies; });
+                    renderLabels();
+                }
+            });
+
+            // 字體切換
+            document.getElementById('selFont').addEventListener('change', renderLabels);
+
+            // 精臣 B3S 連線與列印按鈕
+            document.getElementById('btnConnectBT').addEventListener('click', () => niimbotDriver.connectBluetooth());
+            document.getElementById('btnConnectUSB').addEventListener('click', () => niimbotDriver.connectUSB());
+            document.getElementById('btnDisconnect').addEventListener('click', () => niimbotDriver.disconnect());
+            document.getElementById('btnPrintAll').addEventListener('click', printAllLabels);
+
+            document.getElementById('btnDownloadAll').addEventListener('click', async () => {
+                for (const lbl of appState.renderedLabels) {
+                    downloadCanvasAsPng(lbl.canvas, lbl.filename);
+                    await sleep(250);
+                }
+                showToast(`已下載全部 ${appState.renderedLabels.length} 張貼紙 PNG`, 'success');
+            });
+        }
+
+        window.onload = function () {
+            bindEvents();
+            loadSampleData();
+        };
+    </script>
+</body>
+</html>
