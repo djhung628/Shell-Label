@@ -47,8 +47,9 @@ module.exports = async function handler(req, res) {
 
         const data = await geminiResp.json();
         if (!geminiResp.ok) {
-            return res.status(geminiResp.status).json({
-                error: data.error?.message || `Gemini API 錯誤 (${geminiResp.status})`
+            // 統一以 502 回傳上游 Gemini API 錯誤，避免 404 與後端路由不存在混淆
+            return res.status(502).json({
+                error: `Gemini API 錯誤 (${geminiResp.status})：${data.error?.message || '未知錯誤'}`
             });
         }
 
