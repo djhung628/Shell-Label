@@ -1505,9 +1505,10 @@
 
                 if (!response.ok) {
                     const errJson = await response.json().catch(() => ({}));
-                    if (!useDirectApi && response.status === 404) {
+                    // 只有真正路由 404（且無後端 JSON 錯誤訊息）先顯示找不到後端
+                    if (!useDirectApi && response.status === 404 && !errJson.error) {
                         document.getElementById('apiKeyBar').classList.add('open');
-                        throw new Error('找不到 /api/analyze 後端，請確認已在專案加入 api/analyze.js 或於上方輸入 API Key');
+                        throw new Error('找不到 /api/analyze 後端（請確認喺 Vercel 正式網址開啟，而非本地或預覽視窗）');
                     }
                     throw new Error(errJson.error?.message || errJson.error || `HTTP ${response.status}`);
                 }
