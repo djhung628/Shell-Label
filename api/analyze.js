@@ -4,7 +4,16 @@
  * 無需安裝任何 npm 套件（直接採用 Vercel Node.js 原生 fetch）。
  */
 module.exports = async function handler(req, res) {
-    // 只允許 POST 請求
+    // 支援瀏覽器直接打開測試後端及環境變數狀態
+    if (req.method === 'GET') {
+        return res.status(200).json({
+            status: 'ok',
+            message: 'Vercel 後端已正常運作',
+            hasApiKey: Boolean(process.env.GEMINI_API_KEY)
+        });
+    }
+
+    // 只允許 POST 請求進行 AI 識別
     if (req.method !== 'POST') {
         return res.status(405).json({ error: 'Method Not Allowed' });
     }
