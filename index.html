@@ -2354,4 +2354,175 @@
 
         /* =====================================================================
            8. 範例數據與重設
-// ... existing code ... -->
+           ===================================================================== */
+        function loadSampleData() {
+            appState.data = {
+                soldTo: '13059909',
+                shipTo: '13243736',
+                beforeDelivery: '7804504',
+                afterDelivery: '7806085',
+                deliveryQty: '1581',
+                deliveryDate: '2026.12.19 06:40',
+                carPrefix: localStorage.getItem('b3s_car_prefix') || 'Car128',
+                plateNumber: 'YX9533',
+                equipment: [
+                    { id: '01-038', qty: 347 },
+                    { id: '01-039', qty: 280 },
+                    { id: '02-115', qty: 412 },
+                    { id: '03-004', qty: 315 },
+                    { id: '03-019', qty: 227 }
+                ]
+            };
+            syncStateToUI();
+            showToast('已載入範例油單數據（三方對數：1581 L）', 'success');
+        }
+
+        function clearAllData() {
+            removeImage(1);
+            removeImage(2);
+            appState.data = {
+                soldTo: '',
+                shipTo: '',
+                beforeDelivery: '',
+                afterDelivery: '',
+                deliveryQty: '',
+                deliveryDate: '',
+                carPrefix: localStorage.getItem('b3s_car_prefix') || 'Car128',
+                plateNumber: '',
+                equipment: []
+            };
+            syncStateToUI();
+            showToast('已清空所有圖片與數據', 'info');
+        }
+
+        async function downloadAllLabels() {
+            if (appState.renderedLabels.length === 0) {
+                showToast('目前沒有可下載的貼紙', 'warning');
+                return;
+            }
+            for (let i = 0; i < appState.renderedLabels.length; i++) {
+                const lbl = appState.renderedLabels[i];
+                downloadCanvasAsPng(lbl.canvas, lbl.filename);
+                await sleep(220);
+            }
+            showToast(`已下載全部 ${appState.renderedLabels.length} 張高清貼紙 PNG`, 'success');
+        }
+
+        /* =====================================================================
+           9. 事件綁定與初始化
+           ===================================================================== */
+        function updateDefaultCopies(type, delta) {
+            if (type === 'summary') {
+                appState.summaryDefaultCopies = Math.max(1, Math.min(20, appState.summaryDefaultCopies + delta));
+                document.getElementById('valSummaryCopies').textContent = `${appState.summaryDefaultCopies} 份`;
+                appState.renderedLabels.forEach(lbl => {
+                    if (lbl.type === 'summary') lbl.copies = appState.summaryDefaultCopies;
+                });
+            } else {
+                appState.detailDefaultCopies = Math.max(1, Math.min(20, appState.detailDefaultCopies + delta));
+                document.getElementById('valDetailCopies').textContent = `${appState.detailDefaultCopies} 份`;
+                appState.renderedLabels.forEach(lbl => {
+                    if (lbl.type === 'detail') lbl.copies = appState.detailDefaultCopies;
+                });
+            }
+            renderLabels();
+        }
+
+        function initEventListeners() {
+            // 頂部工具按鈕
+            document.getElementById('btnLoadSample').addEventListener('click', loadSampleData);
+            document.getElementById('btnClearAll').addEventListener('click', clearAllData);
+            document.getElementById('btnToggleApiKey').addEventListener('click', () => {
+                document.getElementById('apiKeyBar').classList.toggle('open');
+            });
+
+            document.getElementById('btnSaveApiKey').addEventListener('click', () => {
+                const val = document.getElementById('inputApiKey').value.trim();
+                if (val) {
+                    localStorage.setItem('gemini_api_key', val);
+                    showToast('已儲存個人 Gemini API Key（只儲存在本機）', 'success');
+                } else {
+                    localStorage.removeItem('gemini_api_key');
+                    showToast('已清除本機 API Key，將使用 Vercel 後端預設設定', 'info');
+                }
+                document.getElementById('apiKeyBar').classList.remove('open');
+            });
+
+            // 圖片上傳與影相
+            document.getElementById('camImg1').addEventListener('change', (e) => handleImageFile(e.target.files[0], 1));
+            document.getElementById('fileImg1').addEventListener('change', (e) => handleImageFile(e.target.files[0], 1));
+            document.getElementById('camImg2').addEventListener('change', (e) => handleImageFile(e.target.files[0], 2));
+            document.getElementById('fileImg2').addEventListener('change', (e) => handleImageFile(e.target.files[0], 2));
+            document.getElementById('btnRemoveImg1').addEventListener('click', () => removeImage(1));
+            document.getElementById('btnRemoveImg2').addEventListener('click', () => removeImage(2));
+            document.getElementById('btnAnalyzeAI').addEventListener('click', analyzeImagesWithAI);
+
+            // 表單即時編輯與對數
+            document.getElementById('inpSoldTo').addEventListener('input', (e) => {
+                appState.data.soldTo = stripLeadingDoubleZero(e.target.value);
+                renderLabels();
+            });
+            document.getElementById('inpShipTo').addEventListener('input', (e) => {
+                appState.data.shipTo = stripLeadingDoubleZero(e.target.value);
+                renderLabels();
+            });
+            document.getElementById('inpBefore').addEventListener('input', (e) => {
+                appState.data.beforeDelivery = e.target.value.trim();
+                updateReconciliation();
+                renderLabels();
+            });
+            document.getElementById('inpAfter').addEventListener('input', (e) => {
+                appState.data.afterDelivery = e.target.value.trim();
+                updateReconciliation();
+                renderLabels();
+            });
+            document.getElementById('inpQty').addEventListener('input', (e) => {
+                appState.data.deliveryQty = e.target.value.trim();
+                updateReconciliation();
+                renderLabels();
+            });
+            document.getElementById('inpDate').addEventListener('input', (e) => {
+                appState.data.deliveryDate = e.target.value;
+                renderLabels();
+            });
+            document.getElementById('inpCarPrefix').addEventListener('input', (e) => {
+                appState.data.carPrefix = e.target.value;
+                localStorage.setItem('b3s_car_prefix', e.target.value.trim());
+                updateDriverPreview();
+                renderLabels();
+            });
+            document.getElementById('inpPlate').addEventListener('input', (e) => {
+                appState.data.plateNumber = e.target.value.toUpperCase();
+                updateDriverPreview();
+                renderLabels();
+            });
+
+            document.getElementById('btnAddEquip').addEventListener('click', () => {
+                appState.data.equipment.push({ id: '', qty: 0 });
+                renderEquipmentTable();
+                updateReconciliation();
+                renderLabels();
+            });
+
+            // 精臣 B3S 連接與列印
+            document.getElementById('btnConnectBT').addEventListener('click', () => niimbotDriver.connectBluetooth());
+            document.getElementById('btnConnectUSB').addEventListener('click', () => niimbotDriver.connectUSB());
+            document.getElementById('btnDisconnect').addEventListener('click', () => niimbotDriver.disconnect());
+            document.getElementById('btnSummaryCopyMinus').addEventListener('click', () => updateDefaultCopies('summary', -1));
+            document.getElementById('btnSummaryCopyPlus').addEventListener('click', () => updateDefaultCopies('summary', 1));
+            document.getElementById('btnDetailCopyMinus').addEventListener('click', () => updateDefaultCopies('detail', -1));
+            document.getElementById('btnDetailCopyPlus').addEventListener('click', () => updateDefaultCopies('detail', 1));
+            document.getElementById('selFont').addEventListener('change', renderLabels);
+            document.getElementById('btnPrintAll').addEventListener('click', printAllLabels);
+            document.getElementById('btnDownloadAll').addEventListener('click', downloadAllLabels);
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const savedKey = localStorage.getItem('gemini_api_key') || '';
+            document.getElementById('inputApiKey').value = savedKey;
+            initEventListeners();
+            loadSampleData();
+        });
+    </script>
+</body>
+</html>
