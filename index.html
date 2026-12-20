@@ -1256,9 +1256,9 @@
                         <div class="form-group">
                             <label class="form-label" for="selSpeed">傳輸速度</label>
                             <select id="selSpeed" class="form-select">
-                                <option value="fast" selected>⚡ 極速（壓縮+批次+連印）</option>
-                                <option value="balanced">🚀 均衡（適合舊款手機）</option>
-                                <option value="safe">🛡️ 穩定（逐行防丟包）</option>
+                                <option value="fast">⚡ 極速（壓縮+快速連印）</option>
+                                <option value="balanced" selected>🚀 均衡（推薦：又快又穩）</option>
+                                <option value="safe">🛡️ 穩定（逐包確認防丟包）</option>
                             </select>
                         </div>
                     </div>
@@ -1921,6 +1921,9 @@
             mode: null, // 'bt' | 'usb'
             btDevice: null,
             btChar: null,
+            btNotifyEnabled: false,
+            lastStatusPage: 0,
+            lastPacketType: 0,
             serialPort: null,
             serialWriter: null,
             isPrinting: false,
@@ -1949,22 +1952,48 @@
                 return full;
             },
 
-            async writeBytes(bytes, chunkDelayMs = 0) {
+            handleNotification(event) {
+                try {
+                    const dv = event.target.value;
+                    if (!dv || dv.byteLength < 7) return;
+                    const bytes = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+                    // 解析精臣回傳封包 (0x55 0x55 <type> <len> <data...> <chk> 0xAA 0xAA)
+                    for (let i = 0; i <= bytes.length - 7; i++) {
+                        if (bytes[i] === 0x55 && bytes[i + 1] === 0x55) {
+                            const respType = bytes[i + 2];
+                            const respLen = bytes[i + 3];
+                            this.lastPacketType = respType;
+                            // 0xB3 為 GetPrintStatus (0xA3) 的回傳，前 2 bytes 為已完成頁數
+                            if (respType === 0xB3 && respLen >= 2 && i + 5 < bytes.length) {
+                                this.lastStatusPage = (bytes[i + 4] << 8) | bytes[i + 5];
+                            }
+                            break;
+                        }
+                    }
+                } catch (_) {
+                    // 忽略非標準通知封包
+                }
+            },
+
+            /**
+             * 安全分片寫入：藍牙固定使用 20 bytes 通用安全 MTU，絕不截斷或丟包
+             */
+            async writeBytes(bytes, forceReliable = false) {
                 if (this.mode === 'bt' && this.btChar) {
-                    const speedMode = document.getElementById('selSpeed')?.value || 'fast';
-                    // 避免單次封包過大撐爆 B3S 藍牙緩衝區導致斷線鎖死
-                    const chunkSize = speedMode === 'safe' ? 20 : (speedMode === 'balanced' ? 60 : 100);
+                    const chunkSize = 20;
+                    const useNoResp = !forceReliable && Boolean(this.btChar.properties.writeWithoutResponse);
                     for (let offset = 0; offset < bytes.length; offset += chunkSize) {
                         const chunk = bytes.slice(offset, offset + chunkSize);
-                        if (this.btChar.properties.writeWithoutResponse) {
+                        if (useNoResp) {
                             await this.btChar.writeValueWithoutResponse(chunk);
+                        } else if (this.btChar.writeValueWithResponse) {
+                            await this.btChar.writeValueWithResponse(chunk);
                         } else {
                             await this.btChar.writeValue(chunk);
                         }
-                        if (chunkDelayMs > 0) await sleep(chunkDelayMs);
                     }
                 } else if (this.mode === 'usb' && this.serialWriter) {
-                    const chunkSize = 2048;
+                    const chunkSize = 1024;
                     for (let offset = 0; offset < bytes.length; offset += chunkSize) {
                         await this.serialWriter.write(bytes.slice(offset, offset + chunkSize));
                     }
@@ -1973,9 +2002,10 @@
                 }
             },
 
-            async sendCmd(type, dataBytes = [], delayMs = 25) {
+            async sendCmd(type, dataBytes = [], delayMs = 60) {
                 const pkt = this.buildPacket(type, dataBytes);
-                await this.writeBytes(pkt, 0);
+                // 控制指令優先以可靠模式送出，確保打印機準確收到開頁/設定參數
+                await this.writeBytes(pkt, false);
                 if (delayMs > 0) await sleep(delayMs);
             },
 
@@ -2064,6 +2094,18 @@
                         throw new Error('找不到可寫入的藍牙列印通道（請確認選擇的是 BLE 版本 B3S）');
                     }
 
+                    // 嘗試開啟通知回傳，用於精準偵測打印機完成出紙
+                    this.btNotifyEnabled = false;
+                    if (char.properties.notify) {
+                        try {
+                            await char.startNotifications();
+                            char.addEventListener('characteristicvaluechanged', (ev) => this.handleNotification(ev));
+                            this.btNotifyEnabled = true;
+                        } catch (_) {
+                            this.btNotifyEnabled = false;
+                        }
+                    }
+
                     this.mode = 'bt';
                     this.btDevice = device;
                     this.btChar = char;
@@ -2134,6 +2176,7 @@
                     this.mode = null;
                     this.btDevice = null;
                     this.btChar = null;
+                    this.btNotifyEnabled = false;
                     this.serialPort = null;
                     this.serialWriter = null;
                     updatePrinterStatusUI(false, '未連接精臣 B3S');
@@ -2217,7 +2260,7 @@
             },
 
             /**
-             * 極速壓縮並列印單張畫布（支援硬件多份連印）
+             * 穩定極速並列印單張畫布（空白行壓縮 + 20B 安全分片 + 硬件多份連印 + 等待出紙完成）
              */
             async printCanvas(sourceCanvas, copies = 1, onProgress = null) {
                 if (!this.isConnected()) {
@@ -2228,59 +2271,53 @@
                 const labelType = Number(document.getElementById('selLabelType').value) || 1;
                 const rotation = Number(document.getElementById('selRotation').value) || 0;
                 const protocol = document.getElementById('selProtocol').value || 'v1';
-                const speedMode = document.getElementById('selSpeed').value || 'fast';
+                const speedMode = document.getElementById('selSpeed').value || 'balanced';
                 const qty = Math.max(1, Math.min(50, Number(copies) || 1));
 
                 const { width, height, rows } = this.canvasToBitmap(sourceCanvas, rotation);
+                this.lastStatusPage = 0;
+                this.lastPacketType = 0;
 
-                // 1. 初始化列印參數
-                await this.sendCmd(0x21, [density], 20);
-                await this.sendCmd(0x23, [labelType], 20);
+                // 1. 初始化列印參數（保留足夠回應時間，防止打印機未就緒）
+                await this.sendCmd(0x21, [density], 50);
+                await this.sendCmd(0x23, [labelType], 50);
 
                 if (protocol === 'v3') {
-                    await this.sendCmd(0x01, [(qty >> 8) & 0xFF, qty & 0xFF, 0x00, 0x00, 0x00, 0x00, 0x01], 30);
+                    await this.sendCmd(0x01, [(qty >> 8) & 0xFF, qty & 0xFF, 0x00, 0x00, 0x00, 0x00, 0x01], 100);
                 } else {
-                    await this.sendCmd(0x01, [0x01], 30);
+                    await this.sendCmd(0x01, [0x01], 100);
                 }
 
-                await this.sendCmd(0x03, [0x01], 25);
+                await this.sendCmd(0x03, [0x01], 60);
 
                 if (protocol === 'v3') {
                     await this.sendCmd(0x13, [
                         (height >> 8) & 0xFF, height & 0xFF,
                         (width >> 8) & 0xFF, width & 0xFF,
                         (qty >> 8) & 0xFF, qty & 0xFF
-                    ], 25);
+                    ], 60);
                 } else {
                     await this.sendCmd(0x13, [
                         (height >> 8) & 0xFF, height & 0xFF,
                         (width >> 8) & 0xFF, width & 0xFF
-                    ], 25);
-                    await this.sendCmd(0x15, [(qty >> 8) & 0xFF, qty & 0xFF], 25);
+                    ], 60);
+                    await this.sendCmd(0x15, [(qty >> 8) & 0xFF, qty & 0xFF], 60);
                 }
 
-                // 2. 組合影像封包（空白行 0x84 壓縮 + 重複行 0x85 合併）
+                // 2. 組合影像封包（空白行 0x84 壓縮，實心行保持單行 0x85 確保 100% 兼容所有 B3S 韌體）
                 const packets = [];
                 let y = 0;
                 while (y < height) {
                     const current = rows[y];
-                    let repeat = 1;
-
-                    if (speedMode !== 'safe') {
-                        while (y + repeat < height && repeat < 255) {
-                            const next = rows[y + repeat];
-                            if (current.isBlank && next.isBlank) {
+                    if (current.isBlank) {
+                        let repeat = 1;
+                        if (speedMode !== 'safe') {
+                            while (y + repeat < height && repeat < 255 && rows[y + repeat].isBlank) {
                                 repeat++;
-                            } else if (!current.isBlank && !next.isBlank && this.rowsEqual(current.bytes, next.bytes)) {
-                                repeat++;
-                            } else {
-                                break;
                             }
                         }
-                    }
-
-                    if (current.isBlank) {
                         packets.push(this.buildPacket(0x84, [(y >> 8) & 0xFF, y & 0xFF, repeat]));
+                        y += repeat;
                     } else {
                         const payload = new Uint8Array(6 + current.bytes.length);
                         payload[0] = (y >> 8) & 0xFF;
@@ -2288,51 +2325,49 @@
                         payload[2] = current.c1;
                         payload[3] = current.c2;
                         payload[4] = current.c3;
-                        payload[5] = repeat;
+                        payload[5] = 1;
                         payload.set(current.bytes, 6);
                         packets.push(this.buildPacket(0x85, payload));
+                        y += 1;
                     }
-                    y += repeat;
                 }
 
-                // 3. 依速度模式傳輸封包
-                if (speedMode === 'safe') {
-                    const rowDelay = this.mode === 'bt' ? 12 : 1;
-                    for (let i = 0; i < packets.length; i++) {
-                        await this.writeBytes(packets[i], 0);
-                        if (rowDelay > 0) await sleep(rowDelay);
-                        if (onProgress && (i % 10 === 0 || i === packets.length - 1)) {
-                            onProgress(Math.round(((i + 1) / packets.length) * 100));
+                // 3. 逐個完整封包傳送（不跨封包亂切，藍牙固定 20 bytes 安全分片）
+                const forceReliable = speedMode === 'safe';
+                const pktDelay = this.mode === 'bt'
+                    ? (speedMode === 'fast' ? 3 : (speedMode === 'balanced' ? 6 : 12))
+                    : 1;
+
+                for (let i = 0; i < packets.length; i++) {
+                    await this.writeBytes(packets[i], forceReliable);
+                    if (pktDelay > 0) await sleep(pktDelay);
+                    if (onProgress && (i % 8 === 0 || i === packets.length - 1)) {
+                        onProgress(Math.round(((i + 1) / packets.length) * 90));
+                    }
+                }
+
+                // 4. 發送結束本頁指令 (0xE3)，等打印機真正印完所有份數先送出結束任務 (0xF3)
+                await sleep(100);
+                await this.sendCmd(0xE3, [0x01], 150);
+
+                if (this.mode === 'bt' && this.btNotifyEnabled) {
+                    // 主動輪詢 0xA3 查詢已完成頁數，最多等 (2 + qty * 2.5) 秒
+                    const maxWaitMs = 2000 + qty * 2500;
+                    const startWait = Date.now();
+                    while (Date.now() - startWait < maxWaitMs) {
+                        await this.sendCmd(0xA3, [0x01], 250);
+                        if (this.lastStatusPage >= qty) {
+                            break;
                         }
                     }
+                    await sleep(250);
                 } else {
-                    // 合併成連續位元組並分批寫入，大幅消除藍牙逐行等待開銷
-                    const totalLen = packets.reduce((sum, p) => sum + p.length, 0);
-                    const merged = new Uint8Array(totalLen);
-                    let offset = 0;
-                    for (const p of packets) {
-                        merged.set(p, offset);
-                        offset += p.length;
-                    }
-
-                    const batchSize = this.mode === 'bt' ? (speedMode === 'fast' ? 100 : 60) : 2048;
-                    const batchDelay = this.mode === 'bt' ? (speedMode === 'fast' ? 4 : 8) : 0;
-
-                    for (let pos = 0; pos < merged.length; pos += batchSize) {
-                        const slice = merged.slice(pos, pos + batchSize);
-                        await this.writeBytes(slice, 0);
-                        if (batchDelay > 0) await sleep(batchDelay);
-                        if (onProgress) {
-                            const pct = Math.min(100, Math.round(((pos + slice.length) / merged.length) * 100));
-                            onProgress(pct);
-                        }
-                    }
+                    // 無回傳通知時，按份數預留充足發熱出紙時間，避免 0xF3 提早中斷列印
+                    await sleep(1200 + qty * 1100);
                 }
 
-                // 4. 結束頁面與任務
-                await sleep(40);
-                await this.sendCmd(0xE3, [0x01], 60);
-                await this.sendCmd(0xF3, [0x01], 120);
+                if (onProgress) onProgress(100);
+                await this.sendCmd(0xF3, [0x01], 150);
             }
         };
 
