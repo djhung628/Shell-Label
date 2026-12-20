@@ -1974,7 +1974,11 @@
             },
 
             async sendCmd(type, dataBytes = [], delayMs = 25) {
-// ... existing code ... -->
+                const pkt = this.buildPacket(type, dataBytes);
+                await this.writeBytes(pkt, 0);
+                if (delayMs > 0) await sleep(delayMs);
+            },
+
             async connectBluetooth() {
                 if (!navigator.bluetooth) {
                     showToast('此瀏覽器不支援網頁藍牙（Android 請用 Chrome，iPhone 請用 Bluefy）', 'error');
@@ -2057,7 +2061,7 @@
                     }
 
                     if (!char) {
-                        throw new Error('找不到可寫入的藍牙列印通道（請確認選擇的是 BLE 版本 B3S，而非純音訊/傳統藍牙）');
+                        throw new Error('找不到可寫入的藍牙列印通道（請確認選擇的是 BLE 版本 B3S）');
                     }
 
                     this.mode = 'bt';
@@ -2082,9 +2086,534 @@
             },
 
             async connectUSB() {
-// ... existing code ... -->
+                if (!navigator.serial) {
+                    showToast('此瀏覽器不支援 USB 串口直連（請使用桌面版 Chrome 或 Edge）', 'error');
+                    return;
+                }
+
+                try {
+                    if (this.isConnected()) {
+                        await this.disconnect(true);
+                        await sleep(150);
+                    }
+
+                    addPrinterLog('請求選擇 USB 精臣 B3S 串口...');
+                    const port = await navigator.serial.requestPort();
+                    await port.open({ baudRate: 115200 });
+                    const writer = port.writable.getWriter();
+
+                    this.mode = 'usb';
+                    this.serialPort = port;
+                    this.serialWriter = writer;
+
+                    updatePrinterStatusUI(true, 'USB 已連接：NIIMBOT B3S');
+                    addPrinterLog('USB 連接成功 (115200 baud)');
+                    showToast('已成功透過 USB 連接精臣 B3S！', 'success');
+                } catch (err) {
+                    if (err.name !== 'NotFoundError') {
+                        addPrinterLog(`USB 連接失敗：${err.message}`);
+                        showToast(`USB 連接失敗：${err.message}`, 'error');
+                    }
+                }
+            },
+
+            async disconnect(silent = false) {
+                try {
+                    if (this.serialWriter) {
+                        this.serialWriter.releaseLock();
+                    }
+                    if (this.serialPort) {
+                        await this.serialPort.close();
+                    }
+                    if (this.btDevice && this.btDevice.gatt && this.btDevice.gatt.connected) {
+                        this.btDevice.gatt.disconnect();
+                    }
+                } catch (_) {
+                    // 忽略斷開時的殘留例外
+                } finally {
+                    this.mode = null;
+                    this.btDevice = null;
+                    this.btChar = null;
+                    this.serialPort = null;
+                    this.serialWriter = null;
+                    updatePrinterStatusUI(false, '未連接精臣 B3S');
+                    if (!silent) {
+                        addPrinterLog('已斷開打印機連接');
+                        showToast('已斷開精臣 B3S 連接', 'info');
+                    }
+                }
+            },
+
+            /**
+             * 將 60×40 mm 畫布轉換為精臣 B3S (203 dpi = 8 dots/mm) 1-bit 黑白點陣行資料
+             * rotation = 0  -> 480 px 寬 × 320 px 高 (60×40 mm 橫向)
+             * rotation = 90 -> 320 px 寬 × 480 px 高 (40×60 mm 旋轉直出)
+             */
+            canvasToBitmap(sourceCanvas, rotation = 0) {
+                const targetW = rotation === 90 ? 320 : 480;
+                const targetH = rotation === 90 ? 480 : 320;
+                const bytesPerRow = targetW / 8;
+
+                const offCanvas = document.createElement('canvas');
+                offCanvas.width = targetW;
+                offCanvas.height = targetH;
+                const ctx = offCanvas.getContext('2d');
+                ctx.fillStyle = '#FFFFFF';
+                ctx.fillRect(0, 0, targetW, targetH);
+
+                if (rotation === 90) {
+                    ctx.save();
+                    ctx.translate(targetW, 0);
+                    ctx.rotate(Math.PI / 2);
+                    ctx.drawImage(sourceCanvas, 0, 0, targetH, targetW);
+                    ctx.restore();
+                } else {
+                    ctx.drawImage(sourceCanvas, 0, 0, targetW, targetH);
+                }
+
+                const imgData = ctx.getImageData(0, 0, targetW, targetH).data;
+                const rows = [];
+
+                for (let y = 0; y < targetH; y++) {
+                    const rowBytes = new Uint8Array(bytesPerRow);
+                    let blackCount = 0;
+                    const third = Math.ceil(bytesPerRow / 3);
+                    let c1 = 0, c2 = 0, c3 = 0;
+
+                    for (let byteIdx = 0; byteIdx < bytesPerRow; byteIdx++) {
+                        let byteVal = 0;
+                        for (let bit = 0; bit < 8; bit++) {
+                            const x = byteIdx * 8 + bit;
+                            const pIdx = (y * targetW + x) * 4;
+                            const lum = imgData[pIdx] * 0.299 + imgData[pIdx + 1] * 0.587 + imgData[pIdx + 2] * 0.114;
+                            if (lum < 170) {
+                                byteVal |= (1 << (7 - bit));
+                                blackCount++;
+                                if (byteIdx < third) c1++;
+                                else if (byteIdx < third * 2) c2++;
+                                else c3++;
+                            }
+                        }
+                        rowBytes[byteIdx] = byteVal;
+                    }
+                    rows.push({
+                        bytes: rowBytes,
+                        isBlank: blackCount === 0,
+                        c1: Math.min(255, c1),
+                        c2: Math.min(255, c2),
+                        c3: Math.min(255, c3)
+                    });
+                }
+
+                return { width: targetW, height: targetH, rows };
+            },
+
+            rowsEqual(a, b) {
+                if (a.length !== b.length) return false;
+                for (let i = 0; i < a.length; i++) {
+                    if (a[i] !== b[i]) return false;
+                }
+                return true;
+            },
+
+            /**
+             * 極速壓縮並列印單張畫布（支援硬件多份連印）
+             */
+            async printCanvas(sourceCanvas, copies = 1, onProgress = null) {
+                if (!this.isConnected()) {
+                    throw new Error('請先連接精臣 B3S（藍牙或 USB）');
+                }
+
+                const density = Number(document.getElementById('selDensity').value) || 3;
+                const labelType = Number(document.getElementById('selLabelType').value) || 1;
+                const rotation = Number(document.getElementById('selRotation').value) || 0;
+                const protocol = document.getElementById('selProtocol').value || 'v1';
+                const speedMode = document.getElementById('selSpeed').value || 'fast';
+                const qty = Math.max(1, Math.min(50, Number(copies) || 1));
+
+                const { width, height, rows } = this.canvasToBitmap(sourceCanvas, rotation);
+
+                // 1. 初始化列印參數
+                await this.sendCmd(0x21, [density], 20);
+                await this.sendCmd(0x23, [labelType], 20);
+
+                if (protocol === 'v3') {
+                    await this.sendCmd(0x01, [(qty >> 8) & 0xFF, qty & 0xFF, 0x00, 0x00, 0x00, 0x00, 0x01], 30);
+                } else {
+                    await this.sendCmd(0x01, [0x01], 30);
+                }
+
+                await this.sendCmd(0x03, [0x01], 25);
+
+                if (protocol === 'v3') {
+                    await this.sendCmd(0x13, [
+                        (height >> 8) & 0xFF, height & 0xFF,
+                        (width >> 8) & 0xFF, width & 0xFF,
+                        (qty >> 8) & 0xFF, qty & 0xFF
+                    ], 25);
+                } else {
+                    await this.sendCmd(0x13, [
+                        (height >> 8) & 0xFF, height & 0xFF,
+                        (width >> 8) & 0xFF, width & 0xFF
+                    ], 25);
+                    await this.sendCmd(0x15, [(qty >> 8) & 0xFF, qty & 0xFF], 25);
+                }
+
+                // 2. 組合影像封包（空白行 0x84 壓縮 + 重複行 0x85 合併）
+                const packets = [];
+                let y = 0;
+                while (y < height) {
+                    const current = rows[y];
+                    let repeat = 1;
+
+                    if (speedMode !== 'safe') {
+                        while (y + repeat < height && repeat < 255) {
+                            const next = rows[y + repeat];
+                            if (current.isBlank && next.isBlank) {
+                                repeat++;
+                            } else if (!current.isBlank && !next.isBlank && this.rowsEqual(current.bytes, next.bytes)) {
+                                repeat++;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+
+                    if (current.isBlank) {
+                        packets.push(this.buildPacket(0x84, [(y >> 8) & 0xFF, y & 0xFF, repeat]));
+                    } else {
+                        const payload = new Uint8Array(6 + current.bytes.length);
+                        payload[0] = (y >> 8) & 0xFF;
+                        payload[1] = y & 0xFF;
+                        payload[2] = current.c1;
+                        payload[3] = current.c2;
+                        payload[4] = current.c3;
+                        payload[5] = repeat;
+                        payload.set(current.bytes, 6);
+                        packets.push(this.buildPacket(0x85, payload));
+                    }
+                    y += repeat;
+                }
+
+                // 3. 依速度模式傳輸封包
+                if (speedMode === 'safe') {
+                    const rowDelay = this.mode === 'bt' ? 12 : 1;
+                    for (let i = 0; i < packets.length; i++) {
+                        await this.writeBytes(packets[i], 0);
+                        if (rowDelay > 0) await sleep(rowDelay);
+                        if (onProgress && (i % 10 === 0 || i === packets.length - 1)) {
+                            onProgress(Math.round(((i + 1) / packets.length) * 100));
+                        }
+                    }
+                } else {
+                    // 合併成連續位元組並分批寫入，大幅消除藍牙逐行等待開銷
+                    const totalLen = packets.reduce((sum, p) => sum + p.length, 0);
+                    const merged = new Uint8Array(totalLen);
+                    let offset = 0;
+                    for (const p of packets) {
+                        merged.set(p, offset);
+                        offset += p.length;
+                    }
+
                     const batchSize = this.mode === 'bt' ? (speedMode === 'fast' ? 100 : 60) : 2048;
                     const batchDelay = this.mode === 'bt' ? (speedMode === 'fast' ? 4 : 8) : 0;
 
                     for (let pos = 0; pos < merged.length; pos += batchSize) {
-// ... existing code ... -->
+                        const slice = merged.slice(pos, pos + batchSize);
+                        await this.writeBytes(slice, 0);
+                        if (batchDelay > 0) await sleep(batchDelay);
+                        if (onProgress) {
+                            const pct = Math.min(100, Math.round(((pos + slice.length) / merged.length) * 100));
+                            onProgress(pct);
+                        }
+                    }
+                }
+
+                // 4. 結束頁面與任務
+                await sleep(40);
+                await this.sendCmd(0xE3, [0x01], 60);
+                await this.sendCmd(0xF3, [0x01], 120);
+            }
+        };
+
+        /* =====================================================================
+           8. 列印狀態控制與一鍵直印流程
+           ===================================================================== */
+        function updatePrinterStatusUI(connected, text) {
+            const pill = document.getElementById('printerStatusPill');
+            const label = document.getElementById('printerStatusText');
+            const btnDisc = document.getElementById('btnDisconnect');
+
+            pill.classList.toggle('connected', connected);
+            label.textContent = text;
+            btnDisc.style.display = connected ? 'inline-flex' : 'none';
+        }
+
+        function setPrintProgress(active, pct = 0, labelText = '') {
+            const wrap = document.getElementById('printProgressWrap');
+            const bar = document.getElementById('printProgressBar');
+            const lbl = document.getElementById('printProgressLabel');
+            const pctEl = document.getElementById('printProgressPct');
+
+            wrap.classList.toggle('active', active);
+            bar.style.width = `${pct}%`;
+            if (labelText) lbl.textContent = labelText;
+            pctEl.textContent = `${pct}%`;
+        }
+
+        async function printSingleLabelWithCopies(index) {
+            const lbl = appState.renderedLabels[index];
+            if (!lbl) return;
+            if (!niimbotDriver.isConnected()) {
+                showToast('請先點選上方「🔵 藍牙連接 B3S」或「🔌 USB 連接 B3S」', 'warning');
+                return;
+            }
+            if (niimbotDriver.isPrinting) {
+                showToast('正在列印中，請稍候完成', 'warning');
+                return;
+            }
+
+            niimbotDriver.isPrinting = true;
+            setPrintProgress(true, 0, `正在傳送：${lbl.title} (×${lbl.copies})`);
+            addPrinterLog(`開始列印：${lbl.title} × ${lbl.copies} 份`);
+
+            try {
+                await niimbotDriver.printCanvas(lbl.canvas, lbl.copies, (pct) => {
+                    setPrintProgress(true, pct, `正在傳送：${lbl.title} (×${lbl.copies})`);
+                });
+                setPrintProgress(true, 100, `列印完成：${lbl.title}`);
+                addPrinterLog(`完成列印：${lbl.title}`);
+                showToast(`已成功送出列印：${lbl.title} (×${lbl.copies})`, 'success');
+            } catch (err) {
+                addPrinterLog(`列印錯誤：${err.message}`);
+                showToast(`列印失敗：${err.message}`, 'error');
+            } finally {
+                niimbotDriver.isPrinting = false;
+                setTimeout(() => setPrintProgress(false, 0, ''), 1800);
+            }
+        }
+
+        async function printAllLabels() {
+            if (!niimbotDriver.isConnected()) {
+                showToast('請先點選上方「🔵 藍牙連接 B3S」或「🔌 USB 連接 B3S」', 'warning');
+                return;
+            }
+            if (niimbotDriver.isPrinting) {
+                showToast('正在列印中，請稍候完成', 'warning');
+                return;
+            }
+            if (appState.renderedLabels.length === 0) {
+                showToast('目前沒有可列印的貼紙', 'warning');
+                return;
+            }
+
+            niimbotDriver.isPrinting = true;
+            const totalItems = appState.renderedLabels.length;
+            addPrinterLog(`開始一鍵直印全部（共 ${totalItems} 款貼紙）`);
+
+            try {
+                for (let i = 0; i < totalItems; i++) {
+                    const lbl = appState.renderedLabels[i];
+                    if (lbl.copies <= 0) continue;
+
+                    setPrintProgress(true, 0, `[${i + 1}/${totalItems}] ${lbl.title} (×${lbl.copies})`);
+                    addPrinterLog(`傳送 [${i + 1}/${totalItems}] ${lbl.title} × ${lbl.copies} 份`);
+
+                    await niimbotDriver.printCanvas(lbl.canvas, lbl.copies, (pct) => {
+                        setPrintProgress(true, pct, `[${i + 1}/${totalItems}] ${lbl.title} (×${lbl.copies})`);
+                    });
+
+                    // 款式之間略作停頓讓打印機完成出紙
+                    if (i < totalItems - 1) {
+                        await sleep(600);
+                    }
+                }
+                setPrintProgress(true, 100, '全部貼紙列印指令已送出！');
+                addPrinterLog('全部列印任務完成');
+                showToast('全部貼紙已成功送出列印！', 'success');
+            } catch (err) {
+                addPrinterLog(`批次列印中斷：${err.message}`);
+                showToast(`列印失敗：${err.message}`, 'error');
+            } finally {
+                niimbotDriver.isPrinting = false;
+                setTimeout(() => setPrintProgress(false, 0, ''), 2000);
+            }
+        }
+
+        /* =====================================================================
+           9. 範例數據、清空重設與事件綁定
+           ===================================================================== */
+        function loadSampleData() {
+            appState.data = {
+                soldTo: '13059909',
+                shipTo: '13243736',
+                beforeDelivery: '7804504',
+                afterDelivery: '7806085',
+                deliveryQty: '1581',
+                deliveryDate: '2026.12.19 06:40',
+                carPrefix: localStorage.getItem('b3s_car_prefix') || 'Car128',
+                plateNumber: 'YX9533',
+                equipment: [
+                    { id: '01-038', qty: 347 },
+                    { id: '01-037', qty: 410 },
+                    { id: '01-027', qty: 170 },
+                    { id: '01-036', qty: 382 },
+                    { id: '01-034', qty: 272 }
+                ]
+            };
+            syncStateToUI();
+        }
+
+        function clearAllData() {
+            removeImage(1);
+            removeImage(2);
+            appState.data = {
+                soldTo: '',
+                shipTo: '',
+                beforeDelivery: '',
+                afterDelivery: '',
+                deliveryQty: '',
+                deliveryDate: '',
+                carPrefix: localStorage.getItem('b3s_car_prefix') || 'Car128',
+                plateNumber: '',
+                equipment: []
+            };
+            syncStateToUI();
+            showToast('已清空所有圖片與數據', 'info');
+        }
+
+        function bindEvents() {
+            // 頂部工具按鈕
+            document.getElementById('btnLoadSample').addEventListener('click', () => {
+                loadSampleData();
+                showToast('已載入範例油單與機具數據', 'success');
+            });
+
+            document.getElementById('btnClearAll').addEventListener('click', clearAllData);
+
+            document.getElementById('btnToggleApiKey').addEventListener('click', () => {
+                document.getElementById('apiKeyBar').classList.toggle('open');
+            });
+
+            document.getElementById('btnSaveApiKey').addEventListener('click', () => {
+                const val = document.getElementById('inputApiKey').value.trim();
+                if (val) {
+                    localStorage.setItem('gemini_api_key', val);
+                    showToast('已儲存本機 Gemini API Key', 'success');
+                } else {
+                    localStorage.removeItem('gemini_api_key');
+                    showToast('已清除本機 Key，將改用 Vercel 後端環境變數', 'info');
+                }
+                document.getElementById('apiKeyBar').classList.remove('open');
+            });
+
+            // 圖片上傳與影相
+            document.getElementById('camImg1').addEventListener('change', (e) => handleImageFile(e.target.files[0], 1));
+            document.getElementById('fileImg1').addEventListener('change', (e) => handleImageFile(e.target.files[0], 1));
+            document.getElementById('btnRemoveImg1').addEventListener('click', () => removeImage(1));
+
+            document.getElementById('camImg2').addEventListener('change', (e) => handleImageFile(e.target.files[0], 2));
+            document.getElementById('fileImg2').addEventListener('change', (e) => handleImageFile(e.target.files[0], 2));
+            document.getElementById('btnRemoveImg2').addEventListener('click', () => removeImage(2));
+
+            document.getElementById('btnAnalyzeAI').addEventListener('click', analyzeImagesWithAI);
+
+            // 表單即時連動
+            document.getElementById('inpSoldTo').addEventListener('input', (e) => {
+                appState.data.soldTo = stripLeadingDoubleZero(e.target.value);
+                renderLabels();
+            });
+            document.getElementById('inpShipTo').addEventListener('input', (e) => {
+                appState.data.shipTo = stripLeadingDoubleZero(e.target.value);
+                renderLabels();
+            });
+            document.getElementById('inpBefore').addEventListener('input', (e) => {
+                appState.data.beforeDelivery = e.target.value;
+                updateReconciliation();
+                renderLabels();
+            });
+            document.getElementById('inpAfter').addEventListener('input', (e) => {
+                appState.data.afterDelivery = e.target.value;
+                updateReconciliation();
+                renderLabels();
+            });
+            document.getElementById('inpQty').addEventListener('input', (e) => {
+                appState.data.deliveryQty = e.target.value;
+                updateReconciliation();
+                renderLabels();
+            });
+            document.getElementById('inpDate').addEventListener('input', (e) => {
+                appState.data.deliveryDate = e.target.value;
+                renderLabels();
+            });
+            document.getElementById('inpCarPrefix').addEventListener('input', (e) => {
+                appState.data.carPrefix = e.target.value;
+                localStorage.setItem('b3s_car_prefix', e.target.value.trim());
+                updateDriverPreview();
+                renderLabels();
+            });
+            document.getElementById('inpPlate').addEventListener('input', (e) => {
+                appState.data.plateNumber = e.target.value.toUpperCase();
+                updateDriverPreview();
+                renderLabels();
+            });
+
+            document.getElementById('btnAddEquip').addEventListener('click', () => {
+                appState.data.equipment.push({ id: '', qty: 0 });
+                renderEquipmentTable();
+                updateReconciliation();
+                renderLabels();
+            });
+
+            // 預設份數快捷調整
+            const applyDefaultCopies = (type, delta) => {
+                if (type === 'summary') {
+                    appState.summaryDefaultCopies = Math.max(1, Math.min(20, appState.summaryDefaultCopies + delta));
+                    document.getElementById('valSummaryCopies').textContent = `${appState.summaryDefaultCopies} 份`;
+                    appState.renderedLabels.forEach(l => {
+                        if (l.type === 'summary') l.copies = appState.summaryDefaultCopies;
+                    });
+                } else {
+                    appState.detailDefaultCopies = Math.max(1, Math.min(20, appState.detailDefaultCopies + delta));
+                    document.getElementById('valDetailCopies').textContent = `${appState.detailDefaultCopies} 份`;
+                    appState.renderedLabels.forEach(l => {
+                        if (l.type === 'detail') l.copies = appState.detailDefaultCopies;
+                    });
+                }
+                renderLabels();
+            };
+
+            document.getElementById('btnSummaryCopyMinus').addEventListener('click', () => applyDefaultCopies('summary', -1));
+            document.getElementById('btnSummaryCopyPlus').addEventListener('click', () => applyDefaultCopies('summary', 1));
+            document.getElementById('btnDetailCopyMinus').addEventListener('click', () => applyDefaultCopies('detail', -1));
+            document.getElementById('btnDetailCopyPlus').addEventListener('click', () => applyDefaultCopies('detail', 1));
+
+            // 字體變更即時重繪
+            document.getElementById('selFont').addEventListener('change', renderLabels);
+
+            // 打印機連接與列印按鈕
+            document.getElementById('btnConnectBT').addEventListener('click', () => niimbotDriver.connectBluetooth());
+            document.getElementById('btnConnectUSB').addEventListener('click', () => niimbotDriver.connectUSB());
+            document.getElementById('btnDisconnect').addEventListener('click', () => niimbotDriver.disconnect(false));
+            document.getElementById('btnPrintAll').addEventListener('click', printAllLabels);
+
+            document.getElementById('btnDownloadAll').addEventListener('click', () => {
+                appState.renderedLabels.forEach((lbl, idx) => {
+                    setTimeout(() => downloadCanvasAsPng(lbl.canvas, lbl.filename), idx * 250);
+                });
+                showToast(`已開始下載全部 ${appState.renderedLabels.length} 張高清 PNG`, 'success');
+            });
+        }
+
+        // 初始化應用
+        window.addEventListener('DOMContentLoaded', () => {
+            const savedKey = localStorage.getItem('gemini_api_key') || '';
+            if (savedKey) {
+                document.getElementById('inputApiKey').value = savedKey;
+            }
+            bindEvents();
+            loadSampleData();
+        });
+    </script>
+</body>
+</html>
