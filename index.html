@@ -1245,12 +1245,20 @@
                                 <option value="v3">新版 B3S/B1 (V3)</option>
                             </select>
                         </div>
-                        <div class="form-group" style="grid-column: 1 / -1;">
+                        <div class="form-group">
                             <label class="form-label" for="selFont">貼紙字體樣式</label>
                             <select id="selFont" class="form-select">
                                 <option value="serif" selected>襯線體 Times New Roman（還原圖三）</option>
                                 <option value="sans">黑體 / 無襯線（更粗更清晰）</option>
                                 <option value="mono">等寬字體 Monospace（整齊對齊）</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="selSpeed">傳輸速度</label>
+                            <select id="selSpeed" class="form-select">
+                                <option value="fast" selected>⚡ 極速（壓縮+批次+連印）</option>
+                                <option value="balanced">🚀 均衡（適合舊款手機）</option>
+                                <option value="safe">🛡️ 穩定（逐行防丟包）</option>
                             </select>
                         </div>
                     </div>
@@ -1927,31 +1935,21 @@
                 for (let i = 0; i < len; i++) {
                     checksum ^= dataBytes[i];
                 }
-                const packet = new Uint8Array(6 + len);
-                packet[0] = 0x55;
-                packet[1] = 0x55;
-                packet[2] = type;
-                packet[3] = len;
-                for (let i = 0; i < len; i++) {
-                    packet[4 + i] = dataBytes[i];
-                }
-                packet[4 + len] = checksum & 0xFF;
-                packet[5 + len] = 0xAA;
-                packet[6 + len] = 0xAA;
-                // 修正封包尾長度：總長度 7 + len
                 const full = new Uint8Array(7 + len);
                 full[0] = 0x55;
                 full[1] = 0x55;
                 full[2] = type;
                 full[3] = len;
-                for (let i = 0; i < len; i++) full[4 + i] = dataBytes[i];
+                for (let i = 0; i < len; i++) {
+                    full[4 + i] = dataBytes[i];
+                }
                 full[4 + len] = checksum & 0xFF;
                 full[5 + len] = 0xAA;
                 full[6 + len] = 0xAA;
                 return full;
             },
 
-            async writeBytes(bytes) {
+            async writeBytes(bytes, chunkDelayMs = 0) {
                 if (this.mode === 'bt' && this.btChar) {
                     const chunkSize = 180;
                     for (let offset = 0; offset < bytes.length; offset += chunkSize) {
@@ -1961,18 +1959,72 @@
                         } else {
                             await this.btChar.writeValue(chunk);
                         }
+                        if (chunkDelayMs > 0) await sleep(chunkDelayMs);
                     }
                 } else if (this.mode === 'usb' && this.serialWriter) {
-                    await this.serialWriter.write(bytes);
+                    const chunkSize = 2048;
+                    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+                        await this.serialWriter.write(bytes.slice(offset, offset + chunkSize));
+                    }
                 } else {
                     throw new Error('打印機未連接');
                 }
             },
 
-            async sendCmd(type, dataBytes = [], delayMs = 35) {
+            async sendCmd(type, dataBytes = [], delayMs = 25) {
                 const pkt = this.buildPacket(type, dataBytes);
                 await this.writeBytes(pkt);
                 if (delayMs > 0) await sleep(delayMs);
+            },
+
+            // 比較兩行黑白點陣是否完全相同（供重複行壓縮）
+            areRowsEqual(a, b) {
+                if (a.length !== b.length) return false;
+                for (let i = 0; i < a.length; i++) {
+                    if (a[i] !== b[i]) return false;
+                }
+                return true;
+            },
+
+            // 將點陣行壓縮成精臣協議封包：合併連續空白行 (0x84) 及連續相同行 (0x85)
+            buildCompressedPackets(rows) {
+                const packets = [];
+                let i = 0;
+                while (i < rows.length) {
+                    const row = rows[i];
+                    const yHi = (row.y >> 8) & 0xFF;
+                    const yLo = row.y & 0xFF;
+
+                    if (row.blackCount === 0) {
+                        let repeat = 1;
+                        while (i + repeat < rows.length && rows[i + repeat].blackCount === 0 && repeat < 255) {
+                            repeat++;
+                        }
+                        packets.push(this.buildPacket(0x84, [yHi, yLo, repeat]));
+                        i += repeat;
+                    } else {
+                        let repeat = 1;
+                        while (
+                            i + repeat < rows.length &&
+                            rows[i + repeat].blackCount === row.blackCount &&
+                            this.areRowsEqual(row.rowBytes, rows[i + repeat].rowBytes) &&
+                            repeat < 255
+                        ) {
+                            repeat++;
+                        }
+                        const payload = new Uint8Array(6 + row.rowBytes.length);
+                        payload[0] = yHi;
+                        payload[1] = yLo;
+                        payload[2] = 0;
+                        payload[3] = 0;
+                        payload[4] = 0;
+                        payload[5] = repeat;
+                        payload.set(row.rowBytes, 6);
+                        packets.push(this.buildPacket(0x85, payload));
+                        i += repeat;
+                    }
+                }
+                return packets;
             },
 
             async connectBluetooth() {
@@ -2107,69 +2159,99 @@
                 return { width: targetW, height: targetH, rows };
             },
 
-            async printCanvasOnce(sourceCanvas, onProgress) {
+            async printCanvasOnce(sourceCanvas, copies = 1, onProgress = () => {}) {
                 const density = Number(document.getElementById('selDensity').value) || 3;
                 const labelType = Number(document.getElementById('selLabelType').value) || 1;
                 const rotation = Number(document.getElementById('selRotation').value) || 0;
                 const protocol = document.getElementById('selProtocol').value;
+                const speedMode = document.getElementById('selSpeed').value || 'fast';
 
                 const { width, height, rows } = this.encodeCanvasToRows(sourceCanvas, rotation);
+                const qty = Math.max(1, Math.min(255, Number(copies) || 1));
 
                 // 1. 設定濃度與紙張類型
-                await this.sendCmd(0x21, [density], 40);
-                await this.sendCmd(0x23, [labelType], 40);
+                await this.sendCmd(0x21, [density], 20);
+                await this.sendCmd(0x23, [labelType], 20);
 
                 // 2. 開始列印任務
                 if (protocol === 'v3') {
-                    await this.sendCmd(0x01, [0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00], 80);
+                    await this.sendCmd(0x01, [0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00], 50);
                 } else {
-                    await this.sendCmd(0x01, [0x01], 80);
+                    await this.sendCmd(0x01, [0x01], 50);
                 }
 
-                // 3. 開始頁面與尺寸設定
-                await this.sendCmd(0x03, [0x01], 50);
+                // 3. 開始頁面與尺寸/份數設定（啟用硬件多份連印）
+                await this.sendCmd(0x03, [0x01], 30);
 
                 const hHi = (height >> 8) & 0xFF;
                 const hLo = height & 0xFF;
                 const wHi = (width >> 8) & 0xFF;
                 const wLo = width & 0xFF;
+                const qHi = (qty >> 8) & 0xFF;
+                const qLo = qty & 0xFF;
 
                 if (protocol === 'v3') {
-                    await this.sendCmd(0x13, [hHi, hLo, wHi, wLo, 0x00, 0x01], 50);
+                    await this.sendCmd(0x13, [hHi, hLo, wHi, wLo, qHi, qLo], 30);
                 } else {
-                    await this.sendCmd(0x13, [hHi, hLo, wHi, wLo], 50);
-                    await this.sendCmd(0x15, [0x00, 0x01], 40);
+                    await this.sendCmd(0x13, [hHi, hLo, wHi, wLo], 30);
+                    await this.sendCmd(0x15, [qHi, qLo], 25);
                 }
 
-                // 4. 逐行傳送點陣數據
-                for (let i = 0; i < rows.length; i++) {
-                    const { y, rowBytes, blackCount } = rows[i];
-                    const yHi = (y >> 8) & 0xFF;
-                    const yLo = y & 0xFF;
+                // 4. 傳送點陣數據（極速/均衡模式採用壓縮 + 批次傳送；穩定模式逐行傳送）
+                if (speedMode === 'safe') {
+                    for (let i = 0; i < rows.length; i++) {
+                        const { y, rowBytes, blackCount } = rows[i];
+                        const yHi = (y >> 8) & 0xFF;
+                        const yLo = y & 0xFF;
 
-                    if (blackCount === 0) {
-                        // 空白行指令 (0x84) 加快傳輸速度
-                        await this.sendCmd(0x84, [yHi, yLo, 0x01], 3);
-                    } else {
-                        const payload = new Uint8Array(6 + rowBytes.length);
-                        payload[0] = yHi;
-                        payload[1] = yLo;
-                        payload[2] = 0;
-                        payload[3] = 0;
-                        payload[4] = 0;
-                        payload[5] = 1; // repeat count
-                        payload.set(rowBytes, 6);
-                        await this.sendCmd(0x85, payload, this.mode === 'bt' ? 6 : 2);
+                        if (blackCount === 0) {
+                            await this.sendCmd(0x84, [yHi, yLo, 0x01], 3);
+                        } else {
+                            const payload = new Uint8Array(6 + rowBytes.length);
+                            payload[0] = yHi;
+                            payload[1] = yLo;
+                            payload[2] = 0;
+                            payload[3] = 0;
+                            payload[4] = 0;
+                            payload[5] = 1;
+                            payload.set(rowBytes, 6);
+                            await this.sendCmd(0x85, payload, this.mode === 'bt' ? 6 : 2);
+                        }
+
+                        if (i % 16 === 0 || i === rows.length - 1) {
+                            onProgress(Math.round(((i + 1) / rows.length) * 100));
+                        }
+                    }
+                } else {
+                    const packets = this.buildCompressedPackets(rows);
+                    let totalBytes = 0;
+                    for (let i = 0; i < packets.length; i++) totalBytes += packets[i].length;
+
+                    // 合併成單一連續緩衝區，避免逐行喚起藍牙/USB I/O
+                    const merged = new Uint8Array(totalBytes);
+                    let offset = 0;
+                    for (let i = 0; i < packets.length; i++) {
+                        merged.set(packets[i], offset);
+                        offset += packets[i].length;
                     }
 
-                    if (i % 16 === 0 || i === rows.length - 1) {
-                        onProgress(Math.round(((i + 1) / rows.length) * 100));
+                    const batchSize = this.mode === 'bt' ? 180 : 2048;
+                    const batchDelay = this.mode === 'bt' ? (speedMode === 'fast' ? 2 : 6) : 0;
+
+                    for (let pos = 0; pos < merged.length; pos += batchSize) {
+                        const slice = merged.slice(pos, pos + batchSize);
+                        await this.writeBytes(slice, 0);
+                        if (batchDelay > 0) await sleep(batchDelay);
+
+                        const sent = Math.min(pos + batchSize, merged.length);
+                        onProgress(Math.round((sent / merged.length) * 100));
                     }
                 }
 
-                // 5. 結束頁面與任務
-                await this.sendCmd(0xE3, [0x01], 180);
-                await this.sendCmd(0xF3, [0x01], 300);
+                // 5. 結束頁面與任務（多份硬件連印時留出出紙緩衝避免被 0xF3 截斷）
+                const endPageWait = qty > 1 ? Math.max(300, qty * 650) : 140;
+                await this.sendCmd(0xE3, [0x01], endPageWait);
+                await this.sendCmd(0xF3, [0x01], 220);
             }
         };
 
@@ -2201,29 +2283,30 @@
             }
 
             niimbotDriver.isPrinting = true;
-            const totalJobs = queue.length;
-            addPrinterLog(`開始列印隊列，共 ${totalJobs} 張貼紙`);
+            const totalSheets = queue.reduce((sum, j) => sum + (j.copies || 1), 0);
+            addPrinterLog(`開始列印隊列，共 ${queue.length} 組（總計 ${totalSheets} 張貼紙）`);
 
             try {
-                for (let i = 0; i < totalJobs; i++) {
+                for (let i = 0; i < queue.length; i++) {
                     const job = queue[i];
-                    const jobTitle = `正在列印第 ${i + 1}/${totalJobs} 張：${job.title}`;
+                    const copies = job.copies || 1;
+                    const jobTitle = `列印中 (${i + 1}/${queue.length})：${job.title} ×${copies} 張`;
                     addPrinterLog(jobTitle);
                     setProgressUI(true, jobTitle, 0);
 
-                    await niimbotDriver.printCanvasOnce(job.canvas, (pct) => {
+                    await niimbotDriver.printCanvasOnce(job.canvas, copies, (pct) => {
                         setProgressUI(true, jobTitle, pct);
                     });
 
-                    // 每張之間稍作緩衝，避免連續出紙丟包
-                    if (i < totalJobs - 1) {
-                        setProgressUI(true, `等待出紙緩衝 (${i + 1}/${totalJobs})...`, 100);
-                        await sleep(900);
+                    // 不同貼紙組之間稍作緩衝
+                    if (i < queue.length - 1) {
+                        setProgressUI(true, `等待下一組出紙 (${i + 1}/${queue.length})...`, 100);
+                        await sleep(450);
                     }
                 }
-                setProgressUI(true, `✅ 全部 ${totalJobs} 張列印完成！`, 100);
-                addPrinterLog(`完成列印共 ${totalJobs} 張`);
-                showToast(`已成功列印全部 ${totalJobs} 張貼紙！`, 'success');
+                setProgressUI(true, `✅ 全部 ${totalSheets} 張列印完成！`, 100);
+                addPrinterLog(`完成列印共 ${totalSheets} 張`);
+                showToast(`已成功列印全部 ${totalSheets} 張貼紙！`, 'success');
                 setTimeout(() => setProgressUI(false), 3000);
             } catch (err) {
                 console.error('列印錯誤:', err);
@@ -2238,18 +2321,31 @@
         function printSingleLabelWithCopies(labelIndex) {
             const lbl = appState.renderedLabels[labelIndex];
             if (!lbl) return;
-            const queue = [];
-            for (let c = 0; c < lbl.copies; c++) {
-                queue.push({ title: `${lbl.title} (${c + 1}/${lbl.copies})`, canvas: lbl.canvas });
+            const speedMode = document.getElementById('selSpeed').value || 'fast';
+
+            if (speedMode === 'safe') {
+                const queue = [];
+                for (let c = 0; c < lbl.copies; c++) {
+                    queue.push({ title: `${lbl.title} (${c + 1}/${lbl.copies})`, canvas: lbl.canvas, copies: 1 });
+                }
+                executePrintQueue(queue);
+            } else {
+                // 極速 / 均衡模式：單次傳圖 + 硬件多份連印
+                executePrintQueue([{ title: lbl.title, canvas: lbl.canvas, copies: lbl.copies }]);
             }
-            executePrintQueue(queue);
         }
 
         function printAllLabels() {
+            const speedMode = document.getElementById('selSpeed').value || 'fast';
             const queue = [];
+
             appState.renderedLabels.forEach(lbl => {
-                for (let c = 0; c < lbl.copies; c++) {
-                    queue.push({ title: `${lbl.title} (${c + 1}/${lbl.copies})`, canvas: lbl.canvas });
+                if (speedMode === 'safe') {
+                    for (let c = 0; c < lbl.copies; c++) {
+                        queue.push({ title: `${lbl.title} (${c + 1}/${lbl.copies})`, canvas: lbl.canvas, copies: 1 });
+                    }
+                } else {
+                    queue.push({ title: lbl.title, canvas: lbl.canvas, copies: lbl.copies });
                 }
             });
             if (queue.length === 0) return;
@@ -2258,170 +2354,4 @@
 
         /* =====================================================================
            8. 範例數據與重設
-           ===================================================================== */
-        function loadSampleData() {
-            appState.data = {
-                soldTo: '13059909',
-                shipTo: '13243736',
-                beforeDelivery: '7804504',
-                afterDelivery: '7806085',
-                deliveryQty: '1581',
-                deliveryDate: '2026.12.19 06:40',
-                carPrefix: localStorage.getItem('b3s_car_prefix') || 'Car128',
-                plateNumber: 'YX9533',
-                equipment: [
-                    { id: '01-038', qty: 347 },
-                    { id: '01-037', qty: 397 },
-                    { id: '01-027', qty: 264 },
-                    { id: '01-032', qty: 294 },
-                    { id: '01-034', qty: 279 }
-                ]
-            };
-            syncStateToUI();
-        }
-
-        function clearAllData() {
-            removeImage(1);
-            removeImage(2);
-            appState.data = {
-                soldTo: '',
-                shipTo: '',
-                beforeDelivery: '',
-                afterDelivery: '',
-                deliveryQty: '',
-                deliveryDate: '',
-                carPrefix: localStorage.getItem('b3s_car_prefix') || 'Car128',
-                plateNumber: '',
-                equipment: []
-            };
-            syncStateToUI();
-            showToast('已清空所有資料與圖片', 'info');
-        }
-
-        /* =====================================================================
-           9. 事件綁定與初始化
-           ===================================================================== */
-        function bindEvents() {
-            // 頂部按鈕
-            document.getElementById('btnLoadSample').addEventListener('click', () => {
-                loadSampleData();
-                showToast('已載入範例油單數據', 'success');
-            });
-
-            document.getElementById('btnClearAll').addEventListener('click', clearAllData);
-
-            document.getElementById('btnToggleApiKey').addEventListener('click', () => {
-                const bar = document.getElementById('apiKeyBar');
-                bar.classList.toggle('open');
-                if (bar.classList.contains('open')) {
-                    document.getElementById('inputApiKey').value = localStorage.getItem('gemini_api_key') || '';
-                }
-            });
-
-            document.getElementById('btnSaveApiKey').addEventListener('click', () => {
-                const val = document.getElementById('inputApiKey').value.trim();
-                localStorage.setItem('gemini_api_key', val);
-                document.getElementById('apiKeyBar').classList.remove('open');
-                showToast(val ? 'API Key 已儲存至本機瀏覽器' : '已清除本機 API Key', 'success');
-            });
-
-            // 圖片上傳與影相
-            document.getElementById('camImg1').addEventListener('change', (e) => handleImageFile(e.target.files[0], 1));
-            document.getElementById('fileImg1').addEventListener('change', (e) => handleImageFile(e.target.files[0], 1));
-            document.getElementById('camImg2').addEventListener('change', (e) => handleImageFile(e.target.files[0], 2));
-            document.getElementById('fileImg2').addEventListener('change', (e) => handleImageFile(e.target.files[0], 2));
-            document.getElementById('btnRemoveImg1').addEventListener('click', () => removeImage(1));
-            document.getElementById('btnRemoveImg2').addEventListener('click', () => removeImage(2));
-            document.getElementById('btnAnalyzeAI').addEventListener('click', analyzeImagesWithAI);
-
-            // 表單即時同步
-            const bindInput = (id, field, transform) => {
-                document.getElementById(id).addEventListener('input', (e) => {
-                    let v = e.target.value;
-                    if (transform) v = transform(v);
-                    appState.data[field] = v;
-                    if (field === 'carPrefix') {
-                        localStorage.setItem('b3s_car_prefix', v);
-                        updateDriverPreview();
-                    }
-                    if (field === 'plateNumber') updateDriverPreview();
-                    updateReconciliation();
-                    renderLabels();
-                });
-            };
-
-            bindInput('inpSoldTo', 'soldTo', stripLeadingDoubleZero);
-            bindInput('inpShipTo', 'shipTo', stripLeadingDoubleZero);
-            bindInput('inpBefore', 'beforeDelivery');
-            bindInput('inpAfter', 'afterDelivery');
-            bindInput('inpQty', 'deliveryQty');
-            bindInput('inpDate', 'deliveryDate');
-            bindInput('inpCarPrefix', 'carPrefix');
-            bindInput('inpPlate', 'plateNumber', (v) => v.replace(/\s+/g, '').toUpperCase());
-
-            document.getElementById('btnAddEquip').addEventListener('click', () => {
-                appState.data.equipment.push({ id: '', qty: 0 });
-                renderEquipmentTable();
-                updateReconciliation();
-                renderLabels();
-            });
-
-            // 預設份數快捷調整
-            document.getElementById('btnSummaryCopyMinus').addEventListener('click', () => {
-                if (appState.summaryDefaultCopies > 1) {
-                    appState.summaryDefaultCopies--;
-                    document.getElementById('valSummaryCopies').textContent = `${appState.summaryDefaultCopies} 份`;
-                    appState.renderedLabels.forEach(l => { if (l.type === 'summary') l.copies = appState.summaryDefaultCopies; });
-                    renderLabels();
-                }
-            });
-            document.getElementById('btnSummaryCopyPlus').addEventListener('click', () => {
-                if (appState.summaryDefaultCopies < 20) {
-                    appState.summaryDefaultCopies++;
-                    document.getElementById('valSummaryCopies').textContent = `${appState.summaryDefaultCopies} 份`;
-                    appState.renderedLabels.forEach(l => { if (l.type === 'summary') l.copies = appState.summaryDefaultCopies; });
-                    renderLabels();
-                }
-            });
-            document.getElementById('btnDetailCopyMinus').addEventListener('click', () => {
-                if (appState.detailDefaultCopies > 1) {
-                    appState.detailDefaultCopies--;
-                    document.getElementById('valDetailCopies').textContent = `${appState.detailDefaultCopies} 份`;
-                    appState.renderedLabels.forEach(l => { if (l.type === 'detail') l.copies = appState.detailDefaultCopies; });
-                    renderLabels();
-                }
-            });
-            document.getElementById('btnDetailCopyPlus').addEventListener('click', () => {
-                if (appState.detailDefaultCopies < 20) {
-                    appState.detailDefaultCopies++;
-                    document.getElementById('valDetailCopies').textContent = `${appState.detailDefaultCopies} 份`;
-                    appState.renderedLabels.forEach(l => { if (l.type === 'detail') l.copies = appState.detailDefaultCopies; });
-                    renderLabels();
-                }
-            });
-
-            // 字體切換
-            document.getElementById('selFont').addEventListener('change', renderLabels);
-
-            // 精臣 B3S 連線與列印按鈕
-            document.getElementById('btnConnectBT').addEventListener('click', () => niimbotDriver.connectBluetooth());
-            document.getElementById('btnConnectUSB').addEventListener('click', () => niimbotDriver.connectUSB());
-            document.getElementById('btnDisconnect').addEventListener('click', () => niimbotDriver.disconnect());
-            document.getElementById('btnPrintAll').addEventListener('click', printAllLabels);
-
-            document.getElementById('btnDownloadAll').addEventListener('click', async () => {
-                for (const lbl of appState.renderedLabels) {
-                    downloadCanvasAsPng(lbl.canvas, lbl.filename);
-                    await sleep(250);
-                }
-                showToast(`已下載全部 ${appState.renderedLabels.length} 張貼紙 PNG`, 'success');
-            });
-        }
-
-        window.onload = function () {
-            bindEvents();
-            loadSampleData();
-        };
-    </script>
-</body>
-</html>
+// ... existing code ... -->
