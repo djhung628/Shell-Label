@@ -985,7 +985,7 @@
                 </div>
                 <div>
                     <h1 class="header-title">精臣 B3S 油單標籤自動生成系統 (60×40 mm)</h1>
-                    <p class="header-subtitle">支援即場影相/上傳 · 自動三方對數 · 藍牙/USB 直印及高清黑白貼紙</p>
+                    <p class="header-subtitle">v2.4（預設：總單×3 / 明細×2）· 支援即場影相 · 自動三方對數 · 藍牙/USB 直印</p>
                 </div>
             </div>
             <div class="header-actions">
@@ -1781,7 +1781,7 @@
             const newLabels = [];
             const dateTag = (appState.data.deliveryDate || 'label').replace(/[^\d]/g, '').slice(0, 8) || 'B3S';
 
-            // 1. 總單貼紙（預設 2 份）
+            // 1. 總單貼紙（預設 3 份）
             const summaryCanvas = drawSummaryLabel();
             newLabels.push({
                 id: 'summary-1',
@@ -1793,7 +1793,7 @@
                 copies: prevCopiesMap['summary-1'] ?? appState.summaryDefaultCopies
             });
 
-            // 2. 機具明細貼紙（每 8 行自動分頁，預設 3 份）
+            // 2. 機具明細貼紙（每 8 行自動分頁，預設 2 份）
             const equips = appState.data.equipment;
             const totalPages = Math.max(1, Math.ceil(equips.length / MAX_EQUIP_PER_LABEL));
 
