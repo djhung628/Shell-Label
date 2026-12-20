@@ -872,6 +872,8 @@
             border-radius: 999px;
             background: #e0f2fe;
             color: #0369a1;
+            white-space: nowrap;
+            flex-shrink: 0;
         }
 
         .label-canvas-stage {
@@ -1191,13 +1193,13 @@
                         <button type="button" class="btn btn-sm btn-outline" id="btnConnectUSB">🔌 USB 連接 B3S</button>
                     </div>
 
-                    <!-- 預設份數快捷欄：圖一預設 2 份、圖二預設 3 份 -->
+                    <!-- 預設份數快捷欄：圖一預設 3 份、圖二預設 2 份 -->
                     <div class="copies-quick-bar">
                         <div class="copy-quick-item">
                             <span>📄 總單預設</span>
                             <div class="stepper">
                                 <button type="button" class="stepper-btn" id="btnSummaryCopyMinus">−</button>
-                                <span class="stepper-val" id="valSummaryCopies">2 份</span>
+                                <span class="stepper-val" id="valSummaryCopies">3 份</span>
                                 <button type="button" class="stepper-btn" id="btnSummaryCopyPlus">＋</button>
                             </div>
                         </div>
@@ -1205,7 +1207,7 @@
                             <span>📋 明細預設</span>
                             <div class="stepper">
                                 <button type="button" class="stepper-btn" id="btnDetailCopyMinus">−</button>
-                                <span class="stepper-val" id="valDetailCopies">3 份</span>
+                                <span class="stepper-val" id="valDetailCopies">2 份</span>
                                 <button type="button" class="stepper-btn" id="btnDetailCopyPlus">＋</button>
                             </div>
                         </div>
@@ -1266,7 +1268,7 @@
                     <!-- 主列印與下載按鈕 -->
                     <div style="display:flex; flex-direction:column; gap:8px;">
                         <button type="button" class="btn btn-success btn-full" id="btnPrintAll">
-                            🖨️ 一鍵直印全部（共 5 張：總單×2、明細×3）
+                            🖨️ 一鍵直印全部（共 5 張：總單×3、明細×2）
                         </button>
                         <button type="button" class="btn btn-outline btn-full" id="btnDownloadAll">
                             ⬇ 全部下載高清 PNG（備用 / 精臣 App 匯入）
@@ -1310,8 +1312,8 @@
             img1Mime: null,
             img2Base64: null,
             img2Mime: null,
-            summaryDefaultCopies: 2, // 圖一預設一式兩份
-            detailDefaultCopies: 3,  // 圖二預設一式三份
+            summaryDefaultCopies: 3, // 圖一（總單）預設一式三份
+            detailDefaultCopies: 2,  // 圖二（明細）預設一式兩份
             data: {
                 soldTo: '',
                 shipTo: '',
@@ -2260,7 +2262,7 @@
             },
 
             /**
-             * 穩定極速並列印單張畫布（空白行壓縮 + 20B 安全分片 + 硬件多份連印 + 等待出紙完成）
+             * 穩定極速列印單張畫布（空白行壓縮 + 20B 安全分片 + 逐份精準控制確保份數 100% 準確）
              */
             async printCanvas(sourceCanvas, copies = 1, onProgress = null) {
                 if (!this.isConnected()) {
@@ -2274,37 +2276,8 @@
                 const speedMode = document.getElementById('selSpeed').value || 'balanced';
                 const qty = Math.max(1, Math.min(50, Number(copies) || 1));
 
+                // 1. 只需編碼與壓縮一次點陣封包，多份列印直接重用，兼顧速度與份數準確度
                 const { width, height, rows } = this.canvasToBitmap(sourceCanvas, rotation);
-                this.lastStatusPage = 0;
-                this.lastPacketType = 0;
-
-                // 1. 初始化列印參數（保留足夠回應時間，防止打印機未就緒）
-                await this.sendCmd(0x21, [density], 50);
-                await this.sendCmd(0x23, [labelType], 50);
-
-                if (protocol === 'v3') {
-                    await this.sendCmd(0x01, [(qty >> 8) & 0xFF, qty & 0xFF, 0x00, 0x00, 0x00, 0x00, 0x01], 100);
-                } else {
-                    await this.sendCmd(0x01, [0x01], 100);
-                }
-
-                await this.sendCmd(0x03, [0x01], 60);
-
-                if (protocol === 'v3') {
-                    await this.sendCmd(0x13, [
-                        (height >> 8) & 0xFF, height & 0xFF,
-                        (width >> 8) & 0xFF, width & 0xFF,
-                        (qty >> 8) & 0xFF, qty & 0xFF
-                    ], 60);
-                } else {
-                    await this.sendCmd(0x13, [
-                        (height >> 8) & 0xFF, height & 0xFF,
-                        (width >> 8) & 0xFF, width & 0xFF
-                    ], 60);
-                    await this.sendCmd(0x15, [(qty >> 8) & 0xFF, qty & 0xFF], 60);
-                }
-
-                // 2. 組合影像封包（空白行 0x84 壓縮，實心行保持單行 0x85 確保 100% 兼容所有 B3S 韌體）
                 const packets = [];
                 let y = 0;
                 while (y < height) {
@@ -2332,42 +2305,77 @@
                     }
                 }
 
-                // 3. 逐個完整封包傳送（不跨封包亂切，藍牙固定 20 bytes 安全分片）
                 const forceReliable = speedMode === 'safe';
                 const pktDelay = this.mode === 'bt'
                     ? (speedMode === 'fast' ? 3 : (speedMode === 'balanced' ? 6 : 12))
                     : 1;
 
-                for (let i = 0; i < packets.length; i++) {
-                    await this.writeBytes(packets[i], forceReliable);
-                    if (pktDelay > 0) await sleep(pktDelay);
-                    if (onProgress && (i % 8 === 0 || i === packets.length - 1)) {
-                        onProgress(Math.round(((i + 1) / packets.length) * 90));
+                // 2. 逐份送出獨立 1 份任務，避免不同 B3S 韌體忽略 0x15 份數指令而少印或多印
+                for (let copyIdx = 0; copyIdx < qty; copyIdx++) {
+                    this.lastStatusPage = 0;
+                    this.lastPacketType = 0;
+
+                    await this.sendCmd(0x21, [density], 45);
+                    await this.sendCmd(0x23, [labelType], 45);
+
+                    if (protocol === 'v3') {
+                        await this.sendCmd(0x01, [0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01], 90);
+                    } else {
+                        await this.sendCmd(0x01, [0x01], 90);
                     }
-                }
 
-                // 4. 發送結束本頁指令 (0xE3)，等打印機真正印完所有份數先送出結束任務 (0xF3)
-                await sleep(100);
-                await this.sendCmd(0xE3, [0x01], 150);
+                    await this.sendCmd(0x03, [0x01], 55);
 
-                if (this.mode === 'bt' && this.btNotifyEnabled) {
-                    // 主動輪詢 0xA3 查詢已完成頁數，最多等 (2 + qty * 2.5) 秒
-                    const maxWaitMs = 2000 + qty * 2500;
-                    const startWait = Date.now();
-                    while (Date.now() - startWait < maxWaitMs) {
-                        await this.sendCmd(0xA3, [0x01], 250);
-                        if (this.lastStatusPage >= qty) {
-                            break;
+                    if (protocol === 'v3') {
+                        await this.sendCmd(0x13, [
+                            (height >> 8) & 0xFF, height & 0xFF,
+                            (width >> 8) & 0xFF, width & 0xFF,
+                            0x00, 0x01
+                        ], 55);
+                    } else {
+                        await this.sendCmd(0x13, [
+                            (height >> 8) & 0xFF, height & 0xFF,
+                            (width >> 8) & 0xFF, width & 0xFF
+                        ], 55);
+                        await this.sendCmd(0x15, [0x00, 0x01], 55);
+                    }
+
+                    for (let i = 0; i < packets.length; i++) {
+                        await this.writeBytes(packets[i], forceReliable);
+                        if (pktDelay > 0) await sleep(pktDelay);
+                        if (onProgress && (i % 8 === 0 || i === packets.length - 1)) {
+                            const copyFrac = (copyIdx + ((i + 1) / packets.length) * 0.9) / qty;
+                            onProgress(Math.round(copyFrac * 100), copyIdx + 1, qty);
                         }
                     }
-                    await sleep(250);
-                } else {
-                    // 無回傳通知時，按份數預留充足發熱出紙時間，避免 0xF3 提早中斷列印
-                    await sleep(1200 + qty * 1100);
-                }
 
-                if (onProgress) onProgress(100);
-                await this.sendCmd(0xF3, [0x01], 150);
+                    await sleep(90);
+                    await this.sendCmd(0xE3, [0x01], 140);
+
+                    if (this.mode === 'bt' && this.btNotifyEnabled) {
+                        const startWait = Date.now();
+                        while (Date.now() - startWait < 3500) {
+                            await this.sendCmd(0xA3, [0x01], 220);
+                            if (this.lastStatusPage >= 1) {
+                                break;
+                            }
+                        }
+                        await sleep(200);
+                    } else {
+                        await sleep(1600);
+                    }
+
+                    await this.sendCmd(0xF3, [0x01], 150);
+
+                    if (onProgress) {
+                        onProgress(Math.round(((copyIdx + 1) / qty) * 100), copyIdx + 1, qty);
+                    }
+
+                    // 份與份之間稍作間隔，確保打印機完成定位切紙再印下一份
+                    if (copyIdx < qty - 1) {
+                        await sleep(280);
+                    }
+                }
             }
         };
 
@@ -2413,8 +2421,8 @@
             addPrinterLog(`開始列印：${lbl.title} × ${lbl.copies} 份`);
 
             try {
-                await niimbotDriver.printCanvas(lbl.canvas, lbl.copies, (pct) => {
-                    setPrintProgress(true, pct, `正在傳送：${lbl.title} (×${lbl.copies})`);
+                await niimbotDriver.printCanvas(lbl.canvas, lbl.copies, (pct, curCopy, totCopy) => {
+                    setPrintProgress(true, pct, `正在列印：${lbl.title}（第 ${curCopy}/${totCopy} 份）`);
                 });
                 setPrintProgress(true, 100, `列印完成：${lbl.title}`);
                 addPrinterLog(`完成列印：${lbl.title}`);
@@ -2454,8 +2462,8 @@
                     setPrintProgress(true, 0, `[${i + 1}/${totalItems}] ${lbl.title} (×${lbl.copies})`);
                     addPrinterLog(`傳送 [${i + 1}/${totalItems}] ${lbl.title} × ${lbl.copies} 份`);
 
-                    await niimbotDriver.printCanvas(lbl.canvas, lbl.copies, (pct) => {
-                        setPrintProgress(true, pct, `[${i + 1}/${totalItems}] ${lbl.title} (×${lbl.copies})`);
+                    await niimbotDriver.printCanvas(lbl.canvas, lbl.copies, (pct, curCopy, totCopy) => {
+                        setPrintProgress(true, pct, `[${i + 1}/${totalItems}] ${lbl.title}（第 ${curCopy}/${totCopy} 份）`);
                     });
 
                     // 款式之間略作停頓讓打印機完成出紙
