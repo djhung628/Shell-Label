@@ -985,7 +985,7 @@
                 </div>
                 <div>
                     <h1 class="header-title">精臣 B3S 油單標籤自動生成系統 (60×40 mm)</h1>
-                    <p class="header-subtitle">v2.5（預設：總單×3 / 明細×2）· 支援即場影相 · 自動三方對數 · 藍牙/USB 直印</p>
+                    <p class="header-subtitle">v2.6（預設：總單×3 / 明細×2）· 支援即場影相 · 自動三方對數 · 藍牙/USB 直印</p>
                 </div>
             </div>
             <div class="header-actions">
@@ -1924,6 +1924,7 @@
             btDevice: null,
             btChar: null,
             btNotifyEnabled: false,
+            _boundNotifyHandler: null,
             lastStatusPage: 0,
             lastProgress1: 0,
             lastProgress2: 0,
@@ -2060,21 +2061,22 @@
             },
 
             /**
-             * 輪詢精臣 B3S 實際發熱與走紙進度，必須等 progress1=100% 且 progress2=100% 才算完成
+             * 輪詢精臣 B3S 實際發熱與走紙進度，必須等對應頁碼 progress1=100% 且 progress2=100% 才算完成
              */
-            async waitForPageComplete(expectedPage, maxWaitMs = 5000) {
+            async waitForPageComplete(expectedPage, maxWaitMs = 4500) {
                 if (this.mode === 'bt' && this.btNotifyEnabled) {
                     await sleep(320); // 先讓打印機進入發熱走紙狀態，避免讀到上一頁殘留的 100%
                     const startWait = Date.now();
                     while (Date.now() - startWait < maxWaitMs) {
                         await this.sendCmdAck(0xA3, [0x01], 0xB3, 300, 150);
-                        if (this.lastProgress1 >= 100 && this.lastProgress2 >= 100) {
+                        const pageMatched = this.lastStatusPage === 0 || this.lastStatusPage >= expectedPage;
+                        if (pageMatched && this.lastProgress1 >= 100 && this.lastProgress2 >= 100) {
                             await sleep(160);
                             return;
                         }
                         await sleep(150);
                     }
-                    addPrinterLog(`第 ${expectedPage} 張等待狀態逾時（p1=${this.lastProgress1}, p2=${this.lastProgress2}），繼續下一步`);
+                    addPrinterLog(`第 ${expectedPage} 張等待狀態逾時（page=${this.lastStatusPage}, p1=${this.lastProgress1}, p2=${this.lastProgress2}），繼續下一步`);
                 } else {
                     // USB 或不支援通知時的安全走紙等待時間
                     await sleep(2200);
@@ -2171,7 +2173,8 @@
                     if (char.properties.notify) {
                         try {
                             await char.startNotifications();
-                            char.addEventListener('characteristicvaluechanged', (ev) => this.handleNotification(ev));
+                            this._boundNotifyHandler = (ev) => this.handleNotification(ev);
+                            char.addEventListener('characteristicvaluechanged', this._boundNotifyHandler);
                             this.btNotifyEnabled = true;
                         } catch (_) {
                             this.btNotifyEnabled = false;
@@ -2233,6 +2236,9 @@
 
             async disconnect(silent = false) {
                 try {
+                    if (this.btChar && this._boundNotifyHandler) {
+                        this.btChar.removeEventListener('characteristicvaluechanged', this._boundNotifyHandler);
+                    }
                     if (this.serialWriter) {
                         this.serialWriter.releaseLock();
                     }
@@ -2248,6 +2254,7 @@
                     this.mode = null;
                     this.btDevice = null;
                     this.btChar = null;
+                    this._boundNotifyHandler = null;
                     this.btNotifyEnabled = false;
                     this.serialPort = null;
                     this.serialWriter = null;
@@ -2257,6 +2264,63 @@
                         showToast('已斷開精臣 B3S 連接', 'info');
                     }
                 }
+            },
+
+            /**
+             * 將 60×40 mm 貼紙畫布縮放並轉換為精臣 B3S (203 DPI: 480×320 px) 純黑白點陣行數據
+             */
+            canvasToBitmap(sourceCanvas, rotation = 0) {
+                const targetW = rotation === 90 ? 320 : 480;
+                const targetH = rotation === 90 ? 480 : 320;
+
+                const off = document.createElement('canvas');
+                off.width = targetW;
+                off.height = targetH;
+                const ctx = off.getContext('2d');
+                ctx.fillStyle = '#FFFFFF';
+                ctx.fillRect(0, 0, targetW, targetH);
+
+                if (rotation === 90) {
+                    ctx.translate(targetW, 0);
+                    ctx.rotate(Math.PI / 2);
+                    ctx.drawImage(sourceCanvas, 0, 0, targetH, targetW);
+                } else {
+                    ctx.drawImage(sourceCanvas, 0, 0, targetW, targetH);
+                }
+
+                const imgData = ctx.getImageData(0, 0, targetW, targetH).data;
+                const bytesPerRow = Math.ceil(targetW / 8);
+                const segBytes = Math.ceil(bytesPerRow / 3);
+                const rows = [];
+
+                for (let y = 0; y < targetH; y++) {
+                    const rowBytes = new Uint8Array(bytesPerRow);
+                    let c1 = 0, c2 = 0, c3 = 0;
+                    let hasBlack = false;
+
+                    for (let x = 0; x < targetW; x++) {
+                        const idx = (y * targetW + x) * 4;
+                        const gray = imgData[idx] * 0.299 + imgData[idx + 1] * 0.587 + imgData[idx + 2] * 0.114;
+                        if (gray < 160) {
+                            const byteIdx = x >> 3;
+                            rowBytes[byteIdx] |= (0x80 >> (x & 7));
+                            hasBlack = true;
+                            if (byteIdx < segBytes) c1++;
+                            else if (byteIdx < segBytes * 2) c2++;
+                            else c3++;
+                        }
+                    }
+
+                    rows.push({
+                        isBlank: !hasBlack,
+                        c1: Math.min(255, c1),
+                        c2: Math.min(255, c2),
+                        c3: Math.min(255, c3),
+                        bytes: rowBytes
+                    });
+                }
+
+                return { width: targetW, height: targetH, rows };
             },
 
             /**
@@ -2377,8 +2441,10 @@
                         }
 
                         await sleep(60);
+                        this.lastProgress1 = 0;
+                        this.lastProgress2 = 0;
                         await this.sendCmdAck(0xE3, [0x01], 0xE4, 1000, 120);
-                        await this.waitForPageComplete(currentPage, 5000);
+                        await this.waitForPageComplete(currentPage, 4500);
 
                         if (onProgress) {
                             onProgress(Math.round((currentPage / totalPages) * 100), job.title, c + 1, job.copies, currentPage, totalPages);
